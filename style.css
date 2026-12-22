@@ -22,7 +22,7 @@
 [data-font=serif] { --d-font: "Diary Serif", "Songti TC", "PingFang TC", serif; }
 [data-weight=bold] { --d-body: 600; --d-title: 700; }
 [data-font=serif][data-weight=bold] { --d-body: 700; --d-title: 900; }
-[data-size=s] { --k: .9; }
+[data-size=m] { --k: 1.09; }
 [data-size=l] { --k: 1.18; }
 * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
@@ -306,9 +306,16 @@ button:active { scale: .96; }
 .found { transition: opacity .2s; }
 .found.wait { opacity: .45; }
 .scroll .found h2 { margin: 8px 0 6px; }
-.pickrow { display: flex; align-items: center; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); }
-.pickrow .song { flex: 1; }
-.pickrow .pill { flex: none; min-height: 34px; padding: 5px 15px; }
+.pickrow { border-bottom: 1px solid var(--line); }
+.pickrow .meta { min-height: 60px; transition: opacity .18s; }
+.pickrow .meta:active { scale: 1; opacity: .5; }
+a.meta { color: inherit; text-decoration: none; }
+a.meta:active { opacity: .6; }
+/* 長按：關掉 iOS 內建的選字與連結預覽，按住時微微縮小 */
+.holdable, .holdable * { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.holdable { transition: scale .25s var(--ios); }
+.holdable.held { scale: .96; transition: scale .42s ease-in; }
+.msg .stack { transform-origin: 100% 50%; }
 .keyboard .scroll { padding-bottom: 340px; }
 #view-log { position: relative; }
 #dock { position: absolute; left: 50%; bottom: calc(12px + var(--bottom)); transform: translateX(-50%); width: 168px; border-radius: 26px; padding: 5px; background: light-dark(#ffffffe8, #2b2b29f2); box-shadow: inset 0 0 0 1px var(--edge), 0 4px 18px light-dark(#0000001c, #0005); }

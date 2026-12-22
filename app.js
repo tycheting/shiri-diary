@@ -92,6 +92,29 @@ function gesture(el, { begin, move, end }) {
   el.addEventListener('touchend', done);
   el.addEventListener('touchcancel', done);
 }
+/**
+ * 長按（觸控）或按右鍵（滑鼠）觸發 fn。手指移動就取消，才不會妨礙捲動；
+ * 觸發後放手不會再算一次點擊。
+ */
+function hold(el, fn) {
+  let timer, x, y, fired = false, touching = false;
+  const stop = () => { clearTimeout(timer); el.classList.remove('held'); };
+  const fire = () => { stop(); fired = touching; fn(); };
+  el.classList.add('holdable');
+  el.addEventListener('touchstart', e => {
+    stop(); fired = false; touching = true;
+    if (e.touches.length > 1) return;
+    ({ clientX: x, clientY: y } = e.touches[0]);
+    el.classList.add('held');
+    timer = setTimeout(fire, 420);
+  }, { passive: true });
+  el.addEventListener('touchmove', e => { if (Math.hypot(e.touches[0].clientX - x, e.touches[0].clientY - y) > 10) stop(); }, { passive: true });
+  el.addEventListener('touchend', e => { stop(); touching = false; if (fired && e.cancelable) e.preventDefault(); setTimeout(() => { fired = false; }, 400); });
+  el.addEventListener('touchcancel', () => { stop(); touching = fired = false; });
+  el.addEventListener('contextmenu', e => { e.preventDefault(); if (!fired) fire(); });
+  el.addEventListener('click', e => { if (fired) { fired = false; e.preventDefault(); e.stopPropagation(); } }, true);
+  return el;
+}
 /** 往下拉（面板）或從左緣往右滑（整頁）來關閉，畫面跟著手指走。 */
 function dragToClose(d, axis) {
   const horizontal = axis === 'x';
@@ -200,12 +223,15 @@ function songArt(song) {
   if (song.art) el.src = song.art;
   return el;
 }
-function songCard(song, onopen, cls = '') {
+/** 點封面試聽；點歌名時，有給 onpick 就選這首，否則開 Apple Music。 */
+function songCard(song, { onpick, cls = '' } = {}) {
   const on = playing === song.id;
   return h('div.song' + cls, {},
     h('button.disc' + (on ? '.on' : ''), { 'data-song': song.id, 'data-name': song.name, 'aria-label': `${on ? '暫停' : '試聽'} ${song.name}`, onclick: () => toggleSong(song) }, songArt(song), h('span', {}, icon(on ? 'pause' : 'play'))),
-    h('button.meta', { onclick: onopen }, h('b', {}, song.name), h('small', {}, song.artist)));
+    h(onpick || !song.url ? 'button.meta' : 'a.meta', onpick ? { onclick: onpick, 'aria-label': `選 ${song.name}，${song.artist}` } : song.url ? { href: song.url, target: '_blank', rel: 'noopener', draggable: false, onclick: stopSong } : {},
+      h('b', {}, song.name), h('small', {}, song.artist)));
 }
+const songOf = m => hold(songCard(m.song), () => msgMenu(m)); // 記錄與日記頁：長按跳選單
 
 /* ---------- 選歌 ---------- */
 let picked = null; // { song, cover: Promise }，等著跟下一則訊息一起送出
@@ -218,7 +244,7 @@ function attachSong(song) {
 function pickSong() {
   const box = h('input.find', { type: 'search', placeholder: '歌名或歌手', 'aria-label': '搜尋歌曲', autocomplete: 'off', enterkeyhint: 'search' });
   const out = h('div.found');
-  const list = songs => songs.map(x => h('div.pickrow', {}, songCard(x, () => attachSong(x)), h('button.pill', { 'aria-label': `選 ${x.name}`, onclick: () => attachSong(x) }, '選')));
+  const list = songs => songs.map(x => h('div.pickrow', {}, songCard(x, { onpick: () => attachSong(x) })));
   const recent = [...new Map(S.sorted().filter(m => m.song).reverse().map(m => [m.song.id, m.song])).values()].slice(0, 12);
   const idle = () => out.replaceChildren(...recent.length ? [h('h2', {}, '最近選過'), ...list(recent)] : [h('p.empty', {}, '今天在聽什麼？')]);
   let timer, ctl, asked = '';
@@ -267,10 +293,10 @@ function renderChat(toBottom = false) {
   let day;
   for (const m of list) {
     if (m.day !== day) out.push(h('div.sep', {}, dayLabel(day = m.day)));
-    out.push(h('div.msg', {}, h('time', {}, clock(m.ts)), h('div.stack', {},
+    out.push(h('div.msg', {}, h('time', {}, clock(m.ts)), hold(h('div.stack', {},
       m.photos.length > 0 && shots(m.photos, p => h('button', { 'aria-label': '看照片', onclick: () => view(p, m.photos.map(x => [x, m])) }, pic(p)), { caps: [190, 120, 94, 70] }),
-      m.song && songCard(m.song, () => msgMenu(m), '.mine'),
-      m.text && h('button.bubble', { 'aria-haspopup': 'dialog', onclick: () => msgMenu(m) }, m.text))));
+      m.song && songCard(m.song, { cls: '.mine' }),
+      m.text && h('button.bubble', { 'aria-haspopup': 'dialog', onclick: e => { if (e.detail === 0) msgMenu(m); /* 鍵盤操作 */ } }, m.text)), () => msgMenu(m))));
   }
   feed.replaceChildren(...out);
   feed.scrollTop = toBottom || near ? feed.scrollHeight : top;
@@ -301,7 +327,6 @@ function strip(photos, make, height) {
 
 function msgMenu(m) {
   sheet(
-    m.song?.url && option('在 Apple Music 開啟', () => window.open(m.song.url, '_blank', 'noopener')),
     option('編輯', () => editMsg(m)),
     m.text && option('設為當天摘句', () => S.saveDay(m.day, { quote: m.text }).then(() => { refresh(); toast('已設為摘句'); }).catch(fail)),
     m.text && option('複製文字', () => navigator.clipboard.writeText(m.text).then(() => toast('已複製'), fail)),
@@ -564,11 +589,11 @@ function card(e) {
       : n > 0 && strip(e.photos, photo, n === 1 ? 130 : 150),
     songList(e));
 }
-const songList = e => e.songs.length > 0 && h('div.songs', {}, e.list.filter(m => m.song).map(m => songCard(m.song, () => msgMenu(m))));
+const songList = e => e.songs.length > 0 && h('div.songs', {}, e.list.filter(m => m.song).map(m => songOf(m)));
 function musicCard(e) {
   const [first, ...rest] = e.list.filter(m => m.song);
-  return h('div.card.music', { id: 'c' + e.day }, h('header', {}, dateMark(e.day), songCard(first.song, () => msgMenu(first))),
-    rest.length > 0 && h('div.songs', {}, rest.map(m => songCard(m.song, () => msgMenu(m)))));
+  return h('div.card.music', { id: 'c' + e.day }, h('header', {}, dateMark(e.day), songOf(first)),
+    rest.length > 0 && h('div.songs', {}, rest.map(m => songOf(m))));
 }
 const photosOf = e => e.photos.map(p => [p, e.list.find(m => m.photos.includes(p))]);
 function sideShot(p, make) {
