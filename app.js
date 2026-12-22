@@ -248,7 +248,7 @@ function dragHandle() {
 const dateMark = k => { const d = S.dateOf(k); return h('span.d', {}, h('b', {}, String(d.getDate())), `週${WEEK[d.getDay()]}`); };
 
 function card(e) {
-  const n = Math.min(3, e.photos.length);
+  const n = e.photos.length;
   // 沒取標題時，用第一行當標題
   const lines = e.body.replace(/\n{2,}/g, '\n').split('\n');
   const title = e.title || lines.shift() || e.quote || `${e.photos.length} 張照片`;
@@ -257,7 +257,18 @@ function card(e) {
   return h('button.card', { id: 'c' + e.day, onclick: () => openDay(e.day) },
     h('header', {}, dateMark(e.day), h('h2', {}, title), icon('down')),
     n === 1 && words ? h('div.side', {}, pic(e.photos[0]), words) : [words,
-      n > 0 && h('div.collage.n' + n, {}, e.photos.slice(0, 3).map((p, i) => h('div', {}, pic(p), i === 2 && e.photos.length > 3 && h('em', {}, `+${e.photos.length - 3}`))))]);
+      n > 0 && collage(e.photos)]);
+}
+/** 每種張數各有排法，全部顯示。3 張是一大兩小；其他分成幾列，每列最多 4 張，張數少（照片大）的排前面。 */
+function collage(photos) {
+  const n = photos.length;
+  if (n === 3) return h('div.collage.trio', {}, photos.map(p => pic(p)));
+  const rows = n === 4 ? 2 : Math.ceil(n / 4), base = Math.floor(n / rows), small = rows - n % rows;
+  return h('div.collage', {}, photos.map((p, i) => {
+    const el = pic(p);
+    el.className = 'w' + (i < small * base ? base : base + 1);
+    return el;
+  }));
 }
 function blank(k) {
   const now = k === S.today();
