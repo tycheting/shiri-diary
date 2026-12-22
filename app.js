@@ -106,7 +106,7 @@ function hold(el, fn) {
     if (e.touches.length > 1) return;
     ({ clientX: x, clientY: y } = e.touches[0]);
     el.classList.add('held');
-    timer = setTimeout(fire, 420);
+    timer = setTimeout(fire, 650);
   }, { passive: true });
   el.addEventListener('touchmove', e => { if (Math.hypot(e.touches[0].clientX - x, e.touches[0].clientY - y) > 10) stop(); }, { passive: true });
   el.addEventListener('touchend', e => { stop(); touching = false; if (fired && e.cancelable) e.preventDefault(); setTimeout(() => { fired = false; }, 400); });
@@ -773,6 +773,7 @@ function fetchFont(onProgress = () => {}) {
   })().finally(() => { fontJob = null; });
 }
 
+$('#settings').addEventListener('close', () => syncComposer()); // 字級可能變了，重算輸入框高度
 $('#btn-settings').onclick = async () => {
   const dlg = $('#settings'), last = Number(localStorage.getItem(BACKUP));
   const row = (title, sub, ...right) => h('div.line', {}, h('div', {}, h('b', {}, title), sub), ...right);
@@ -833,7 +834,7 @@ $('#btn-settings').onclick = async () => {
       count > 0 && h('p.streak', {}, icon('sun'), `已經記下 ${count} 天`),
       h('h2', {}, '外觀'),
       h('div.group', {}, segment('外觀', 'theme', [['auto', '自動', h('i.dot.auto')], ['light', '淺色', h('i.dot.light')], ['dark', '深色', h('i.dot')]])),
-      h('h2', {}, '日記文字'),
+      h('h2', {}, '文字'),
       h('div.group', {},
         row('字體', fontInfo, segment('字體', 'font', [['sans', '黑體'], ['serif', '宋體']], chooseFont)),
         row('粗細', null, segment('粗細', 'weight', [['normal', '正常'], ['bold', '粗體']])),
@@ -852,14 +853,18 @@ const size = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1
 // iPhone 會在點小於 16px 的輸入框時放大畫面；這個設定只關掉自動放大，仍可用手指縮放
 if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) $('meta[name=viewport]').content += ', maximum-scale=1';
 const vv = window.visualViewport;
+// 主畫面 app 裡，鍵盤彈出時 innerHeight 也可能一起變小，所以改跟「同寬度下看過的最大高度」比
+let tallest = 0, wide = 0;
 function fit() {
-  const kb = window.innerHeight - vv.height > 120;
+  if (wide !== innerWidth) { wide = innerWidth; tallest = 0; }
+  tallest = Math.max(tallest, innerHeight, vv.height);
+  const kb = tallest - vv.height > 120 && !!document.activeElement?.matches('input, textarea');
   document.documentElement.style.setProperty('--vh', vv.height + 'px');
   document.documentElement.classList.toggle('keyboard', kb);
   $('#app').style.top = vv.offsetTop + 'px';
   if (tab === 'chat' && document.activeElement === input) $('#feed').scrollTop = $('#feed').scrollHeight;
 }
-if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', () => { $('#app').style.top = vv.offsetTop + 'px'; }); fit(); }
+if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', () => { $('#app').style.top = vv.offsetTop + 'px'; }); document.addEventListener('focusin', fit); document.addEventListener('focusout', () => setTimeout(fit)); fit(); }
 
 let seen = S.today();
 document.addEventListener('visibilitychange', () => {

@@ -1,5 +1,5 @@
 // 離線快取。改了任何檔案後要把版本號加一，手機才會更新。
-const VERSION = 'shiri-7';
+const VERSION = 'shiri-8';
 const FILES = ['./', 'index.html', 'style.css', 'font.css', 'prefs.js', 'app.js', 'store.js', 'manifest.webmanifest', 'icons/180.png', 'icons/192.png', 'icons/512.png'];
 
 self.addEventListener('install', e => {
