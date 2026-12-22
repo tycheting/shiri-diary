@@ -175,7 +175,7 @@ function renderChat(toBottom = false) {
   for (const m of list) {
     if (m.day !== day) out.push(h('div.sep', {}, dayLabel(day = m.day)));
     out.push(h('div.msg', {}, h('time', {}, clock(m.ts)), h('div.stack', {},
-      m.photos.length > 0 && shots(m.photos, p => h('button', { 'aria-label': '看照片', onclick: () => view(p, m) }, pic(p)), { caps: [190, 120, 94, 70] }),
+      m.photos.length > 0 && shots(m.photos, p => h('button', { 'aria-label': '看照片', onclick: () => view(p, m.photos.map(x => [x, m])) }, pic(p)), { caps: [190, 120, 94, 70] }),
       m.text && h('button.bubble', { 'aria-haspopup': 'dialog', onclick: () => msgMenu(m) }, m.text))));
   }
   feed.replaceChildren(...out);
@@ -183,29 +183,26 @@ function renderChat(toBottom = false) {
   $('#text').placeholder = backfill ? '那天發生了什麼？' : PROMPTS[S.dateOf(S.today()).getDate() % PROMPTS.length];
 }
 
-/**
- * 照片排列：完整顯示、不裁切。caps 是每列 1、2、3、4 張時的最大高度。
- * 張數分成幾列，張數少（照片大）的列排前面；hero 時 3 張排成一大兩小。
- */
-function shots(photos, make, { caps, hero = false }) {
-  const n = photos.length;
-  const item = (p, height) => {
-    const el = make(p), r = S.ratio(p);
-    el.style.flexBasis = `${height * r}px`; el.style.aspectRatio = r;
-    return el;
-  };
-  if (hero && n === 3) {
-    // 讓右邊兩張疊起來的高度剛好等於左邊那張
-    const [a, b, c] = photos, H = 124, width = (H - 4) / (1 / S.ratio(b) + 1 / S.ratio(c));
-    const col = h('div.col', { style: `flex-basis:${width}px` }, [b, c].map(p => { const el = make(p); el.style.aspectRatio = S.ratio(p); return el; }));
-    return h('div.shots', {}, h('div', {}, item(a, H), col));
-  }
-  const rows = hero && n === 4 ? 2 : Math.ceil(n / caps.length), base = Math.floor(n / rows), small = rows - n % rows, out = [];
+/** 照片列（聊天用）：完整顯示、不裁切。caps 是每列 1、2、3、4 張時的最大高度。 */
+function shots(photos, make, { caps }) {
+  const n = photos.length, rows = Math.ceil(n / caps.length), base = Math.floor(n / rows), small = rows - n % rows, out = [];
   for (let r = 0, i = 0; r < rows; r++) {
     const k = r < small ? base : base + 1;
-    out.push(h('div', {}, photos.slice(i, i += k).map(p => item(p, caps[k - 1]))));
+    out.push(h('div', {}, photos.slice(i, i += k).map(p => {
+      const el = make(p), ratio = S.ratio(p);
+      el.style.flexBasis = `${caps[k - 1] * ratio}px`; el.style.aspectRatio = ratio;
+      return el;
+    })));
   }
   return h('div.shots', {}, out);
+}
+/** 單排橫滑（記錄與日記頁用）：等高、不裁切，超出畫面就往右滑。 */
+function strip(photos, make, height) {
+  return h('div.strip', { style: `--h:${height}px` }, photos.map(p => {
+    const el = make(p);
+    el.style.setProperty('--r', S.ratio(p));
+    return el;
+  }));
 }
 
 function msgMenu(m) {
@@ -341,7 +338,10 @@ function renderLog(scroll = false, hop = false) {
   const have = new Set(month.map(e => e.day)), list = month.map(e => [e.day, card(e)]);
   for (const k of new Set([t, anchor])) if (!have.has(k) && monthOf(k) === monthOf(anchor)) list.push([k, blank(k)]);
   list.sort((a, b) => a[0] < b[0] ? -1 : 1);
+  // 重畫後保留每一天照片列滑到的位置
+  const slid = [...document.querySelectorAll('#cards .strip')].map(s => [s.parentNode.id, s.scrollLeft]).filter(s => s[1]);
   $('#cards').replaceChildren(...list.map(r => r[1]));
+  for (const [id, x] of slid) { const s = document.getElementById(id)?.querySelector('.strip'); if (s) s.scrollLeft = x; }
   if (scroll) document.getElementById('c' + anchor)?.scrollIntoView({ block: 'start', behavior: calm.matches ? 'auto' : scroll });
 }
 const keepCalendar = () => pinned ? localStorage.setItem(CAL, expanded ? 'open' : 'closed') : localStorage.removeItem(CAL);
@@ -434,14 +434,18 @@ function card(e) {
   const title = e.title || lines.shift() || e.quote || `${e.photos.length} 張照片`;
   const body = lines.join('\n').trim(), quote = e.quote !== title && e.quote;
   const words = (quote || body) && h('div.words', {}, quote && h('p.quote', {}, quote), body && h('p.body', {}, body));
-  return h('button.card', { id: 'c' + e.day, onclick: () => openDay(e.day) },
-    h('header', {}, dateMark(e.day), h('h2', {}, title), icon('down')),
-    n === 1 && words ? h('div.side', {}, sideShot(e.photos[0]), words) : [words,
-      n > 0 && shots(e.photos, p => pic(p), { caps: [120, 88, 74, 58], hero: true })]);
+  const photo = p => h('button', { 'aria-label': '看照片', onclick: () => view(p, photosOf(e)) }, pic(p));
+  // 文字和照片分成不同按鈕：點文字開日記，點照片看大圖，照片列才能順順地橫滑
+  const open = (cls, ...kids) => h('button.open' + cls, { onclick: () => openDay(e.day) }, ...kids);
+  return h('div.card', { id: 'c' + e.day },
+    open('', h('header', {}, dateMark(e.day), h('h2', {}, title), icon('down')), !(n === 1 && words) && words),
+    n === 1 && words ? h('div.side', {}, sideShot(e.photos[0], photo), open('.words', ...words.childNodes))
+      : n > 0 && strip(e.photos, photo, n === 1 ? 130 : 150));
 }
-function sideShot(p) {
-  const el = pic(p), r = S.ratio(p), w = Math.min(104, 128 * r);
-  el.style.width = `${w}px`; el.style.aspectRatio = r;
+const photosOf = e => e.photos.map(p => [p, e.list.find(m => m.photos.includes(p))]);
+function sideShot(p, make) {
+  const el = make(p), r = S.ratio(p);
+  el.style.width = `${Math.min(104, 128 * r)}px`; el.style.aspectRatio = r;
   return el;
 }
 function blank(k) {
@@ -496,8 +500,8 @@ function renderDay() {
       (e.quote || e.list.some(m => m.text)) && h('button.quote.pick' + (e.quote ? '' : '.none'), { onclick: () => pickQuote(e) }, e.quote || '＋ 挑一句當摘句'),
       body,
       e.fresh.length > 0 && h('div.note', {}, `之後又傳了 ${e.fresh.length} 則訊息`, h('span', {}, h('button', { onclick: () => merge(true) }, '加進內文'), '　', h('button', { onclick: () => merge(false) }, '略過'))),
-      e.all.length > 0 && h('div.album', {}, shots(e.all, p => h('button' + (e.hidden.has(p) ? '.off' : ''), { 'aria-label': '看照片', onclick: () => view(p, e.list.find(m => m.photos.includes(p))) },
-        pic(p), e.hidden.has(p) ? h('span', {}, '已隱藏') : p === e.cover && h('span', {}, '封面')), { caps: [230, 150, 110] })),
+      e.all.length > 0 && h('div.album', {}, strip(e.all, p => h('button' + (e.hidden.has(p) ? '.off' : ''), { 'aria-label': '看照片', onclick: () => view(p, e.all.map(x => [x, e.list.find(m => m.photos.includes(x))])) },
+        pic(p), e.hidden.has(p) ? h('span', {}, '已隱藏') : p === e.cover && h('span', {}, '封面')), 210)),
       h('div.links', {}, reset)));
   if (dlg.open) { grow(title); grow(body); dlg.scrollTop = top; }
 }
@@ -508,13 +512,16 @@ function pickQuote(e) {
 }
 
 /* ---------- 看照片 ---------- */
-let viewing;
-function view(id, m) {
+// list 是 [照片, 所屬訊息]，左右滑可以看同一天的其他照片
+let viewing, viewList = [];
+function view(id, list = viewList) {
+  if (viewing && viewing !== id) S.releaseFull(viewing);
+  viewing = id; viewList = list;
+  const at = list.findIndex(x => x[0] === id), m = list[at][1];
   const e = S.entryOf(m.day), dlg = $('#viewer'), hid = e.hidden.has(id);
-  viewing = id;
   const act = (label, patch) => h('button.pill', { onclick: () => S.saveDay(m.day, patch).then(() => { dismiss(dlg); refresh(); }).catch(fail) }, label);
   dlg.replaceChildren(
-    h('div.bar', {}, iconBtn('x', '關閉', () => dismiss(dlg))),
+    h('div.bar', {}, iconBtn('x', '關閉', () => dismiss(dlg)), list.length > 1 && h('span', {}, `${at + 1} / ${list.length}`), h('i')),
     pic(id, 'full', `${dayLabel(m.day)}的照片`),
     h('div.links', {},
       !hid && id !== e.cover && act('設為封面', { cover: id }),
@@ -522,7 +529,24 @@ function view(id, m) {
       h('button.pill', { onclick: () => { dlg.close(); removePhoto(id, m); } }, '刪除')));
   present(dlg);
 }
-$('#viewer').addEventListener('close', () => S.releaseFull(viewing));
+function flip(n) {
+  const next = viewList[viewList.findIndex(x => x[0] === viewing) + n];
+  if (!next) return false;
+  view(next[0]);
+  anim($('#viewer > img'), { opacity: 0, transform: `translateX(${n * 60}px)` }, 280);
+  return true;
+}
+gesture($('#viewer'), {
+  begin: (dx, dy) => Math.abs(dx) > Math.abs(dy) && viewList.length > 1,
+  move(dx) { $('#viewer > img').style.transform = `translateX(${dx}px)`; },
+  end(dx, dy, vx) {
+    if ((Math.abs(dx) > 70 || Math.abs(vx) > .35) && flip(dx < 0 ? 1 : -1)) return;
+    const img = $('#viewer > img'), from = img.style.transform;
+    img.style.transform = ''; anim(img, { transform: from }, 280);
+  },
+});
+$('#viewer').addEventListener('keydown', e => { if (e.key === 'ArrowRight') flip(1); if (e.key === 'ArrowLeft') flip(-1); });
+$('#viewer').addEventListener('close', () => { S.releaseFull(viewing); viewing = null; });
 async function removePhoto(id, m) {
   const photos = m.photos.filter(p => p !== id);
   if (!photos.length && !m.text) return removeMsg(m);
