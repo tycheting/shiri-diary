@@ -22,8 +22,9 @@ function icon(id) {
 }
 const iconBtn = (id, label, onclick, extra = {}) => h('button.icon', { 'aria-label': label, onclick, ...extra }, icon(id));
 function pic(id, kind = 'thumb', alt = '') {
-  const el = h('img', { alt, draggable: false });
-  S.photoUrl(id, kind).then(u => { el.src = u; }, () => { el.alt = '照片讀取失敗'; });
+  const el = h('img', { alt, draggable: false }), now = S.photoNow(id, kind);
+  if (now) el.src = now;
+  else S.photoUrl(id, kind).then(u => { el.className += ' late'; el.src = u; }, () => { el.alt = '照片讀取失敗'; });
   return el;
 }
 const WEEK = '日一二三四五六';
@@ -36,6 +37,81 @@ function dayLabel(key) {
   return `${y}${d.getMonth() + 1}月${d.getDate()}日 週${WEEK[d.getDay()]}`;
 }
 function grow(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const EASE = 'cubic-bezier(.32,.72,0,1)';
+const anim = (el, from, ms = 260) => { if (!calm.matches) el.animate([from, {}], { duration: ms, easing: EASE }); };
+document.addEventListener('touchstart', () => {}, { passive: true }); // iOS 要有這個，:active 才會生效
+
+/** 收合動畫播完才真正關閉。需要立刻關閉時直接呼叫 dialog.close()。 */
+function dismiss(d) {
+  if (!d.open || d.classList.contains('closing')) return;
+  d.classList.add('closing');
+  setTimeout(() => { if (d.classList.contains('closing')) d.close(); }, calm.matches ? 0 : 270);
+}
+function present(d) {
+  d.classList.remove('closing'); d.style.transform = '';
+  if (!d.open) d.showModal();
+}
+for (const d of document.querySelectorAll('dialog')) {
+  d.addEventListener('cancel', e => { if (e.target === d) { e.preventDefault(); dismiss(d); } });
+  d.addEventListener('close', () => { d.classList.remove('closing'); d.style.transform = ''; });
+}
+
+/**
+ * 單指手勢。begin 回傳 true 才接手，否則交還給瀏覽器捲動。
+ * end 的速度單位是 px/ms。
+ */
+function gesture(el, { begin, move, end }) {
+  let s = null;
+  el.addEventListener('touchstart', e => {
+    const t = e.touches[0];
+    s = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, own: null, log: [] } : null;
+  }, { passive: true });
+  el.addEventListener('touchmove', e => {
+    if (!s) return;
+    const t = e.touches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
+    if (s.own === null) {
+      if (Math.hypot(dx, dy) < 4) return;
+      s.own = e.cancelable && e.touches.length === 1 && begin(dx, dy, s, e);
+    }
+    if (!s.own) return;
+    e.preventDefault();
+    s.log.push([e.timeStamp, dx, dy]);
+    if (s.log.length > 5) s.log.shift();
+    move(dx, dy);
+  }, { passive: false });
+  const done = e => {
+    if (s?.own && s.log.length) {
+      const [t0, x0, y0] = s.log[0], [t1, x1, y1] = s.log.at(-1);
+      const dt = e.timeStamp - t1 > 80 ? Infinity : Math.max(1, t1 - t0); // 停住再放手就沒有速度
+      end(x1, y1, (x1 - x0) / dt, (y1 - y0) / dt);
+    }
+    s = null;
+  };
+  el.addEventListener('touchend', done);
+  el.addEventListener('touchcancel', done);
+}
+/** 往下拉（面板）或從左緣往右滑（整頁）來關閉，畫面跟著手指走。 */
+function dragToClose(d, axis) {
+  const horizontal = axis === 'x';
+  gesture(d, {
+    begin(dx, dy, s, e) {
+      if (horizontal) return s.x < 28 && dx > Math.abs(dy);
+      for (let n = e.target; n && n !== d.parentNode; n = n.parentElement) if (n.scrollTop > 0) return false;
+      return dy > Math.abs(dx) && !e.target.closest('textarea, input');
+    },
+    move(dx, dy) { d.style.transition = 'none'; d.style.transform = horizontal ? `translateX(${Math.max(0, dx)}px)` : `translateY(${Math.max(0, dy)}px)`; },
+    end(dx, dy, vx, vy) {
+      const dist = horizontal ? dx : dy, v = horizontal ? vx : vy, full = horizontal ? d.clientWidth : d.clientHeight;
+      d.style.transition = '';
+      if (v > .5 || (dist > full * .35 && v > -.2)) return dismiss(d);
+      const from = d.style.transform; d.style.transform = '';
+      anim(d, { transform: from }, 320);
+    },
+  });
+}
+for (const [id, axis] of [['#settings', 'y'], ['#sheet', 'y'], ['#viewer', 'y'], ['#day', 'x'], ['#search', 'x']]) dragToClose($(id), axis);
 
 let toastTimer;
 function toast(text, action, fn) {
@@ -50,22 +126,29 @@ const fail = e => { console.error(e); toast(e?.name === 'QuotaExceededError' ? '
 
 function sheet(...kids) {
   const d = $('#sheet');
-  d.replaceChildren(...kids);
-  if (!d.open) d.showModal();
+  d.replaceChildren(...kids.filter(Boolean));
+  present(d);
 }
-const closeSheet = () => $('#sheet').close();
+const closeSheet = () => dismiss($('#sheet'));
 const option = (label, fn, cls = '') => h('button' + cls, { onclick: () => { closeSheet(); fn(); } }, label);
-for (const id of ['#sheet', '#viewer']) $(id).addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+for (const id of ['#sheet', '#viewer', '#settings']) $(id).addEventListener('click', e => {
+  if (e.target !== e.currentTarget) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  if (id === '#viewer' || e.clientY < r.top || e.clientX < r.left || e.clientX > r.right) dismiss(e.currentTarget);
+});
 
 /* ---------- 分頁 ---------- */
 let tab = 'chat';
 function show(next) {
+  const from = tab;
   tab = next;
+  $('.tabs').dataset.tab = tab;
   for (const t of ['chat', 'log']) {
     $('#view-' + t).hidden = t !== tab;
     $('#tab-' + t).setAttribute('aria-selected', t === tab);
   }
   tab === 'chat' ? renderChat(true) : renderLog('auto');
+  if (from !== tab) anim($('#view-' + tab), { opacity: 0, transform: `translateX(${tab === 'log' ? 18 : -18}px)` });
 }
 $('#tab-chat').onclick = () => show('chat');
 $('#tab-log').onclick = () => show('log');
@@ -92,7 +175,7 @@ function renderChat(toBottom = false) {
   for (const m of list) {
     if (m.day !== day) out.push(h('div.sep', {}, dayLabel(day = m.day)));
     out.push(h('div.msg', {}, h('time', {}, clock(m.ts)), h('div.stack', {},
-      m.photos.length > 0 && h('div.pics', { style: picSize(m.photos.length) }, m.photos.map(p => h('button', { 'aria-label': '看照片', onclick: () => view(p, m) }, pic(p)))),
+      m.photos.length > 0 && shots(m.photos, p => h('button', { 'aria-label': '看照片', onclick: () => view(p, m) }, pic(p)), { caps: [190, 120, 94, 70] }),
       m.text && h('button.bubble', { 'aria-haspopup': 'dialog', onclick: () => msgMenu(m) }, m.text))));
   }
   feed.replaceChildren(...out);
@@ -100,7 +183,30 @@ function renderChat(toBottom = false) {
   $('#text').placeholder = backfill ? '那天發生了什麼？' : PROMPTS[S.dateOf(S.today()).getDate() % PROMPTS.length];
 }
 
-const picSize = n => n > 3 ? '' : `--cols:${n};--w:${[0, 168, 110, 94][n]}px`;
+/**
+ * 照片排列：完整顯示、不裁切。caps 是每列 1、2、3、4 張時的最大高度。
+ * 張數分成幾列，張數少（照片大）的列排前面；hero 時 3 張排成一大兩小。
+ */
+function shots(photos, make, { caps, hero = false }) {
+  const n = photos.length;
+  const item = (p, height) => {
+    const el = make(p), r = S.ratio(p);
+    el.style.flexBasis = `${height * r}px`; el.style.aspectRatio = r;
+    return el;
+  };
+  if (hero && n === 3) {
+    // 讓右邊兩張疊起來的高度剛好等於左邊那張
+    const [a, b, c] = photos, H = 124, width = (H - 4) / (1 / S.ratio(b) + 1 / S.ratio(c));
+    const col = h('div.col', { style: `flex-basis:${width}px` }, [b, c].map(p => { const el = make(p); el.style.aspectRatio = S.ratio(p); return el; }));
+    return h('div.shots', {}, h('div', {}, item(a, H), col));
+  }
+  const rows = hero && n === 4 ? 2 : Math.ceil(n / caps.length), base = Math.floor(n / rows), small = rows - n % rows, out = [];
+  for (let r = 0, i = 0; r < rows; r++) {
+    const k = r < small ? base : base + 1;
+    out.push(h('div', {}, photos.slice(i, i += k).map(p => item(p, caps[k - 1]))));
+  }
+  return h('div.shots', {}, out);
+}
 
 function msgMenu(m) {
   sheet(
@@ -157,6 +263,7 @@ $('#composer').onsubmit = async e => {
     tray = tray.filter(p => !photos.includes(p)); renderTray();
     const back = backfill;
     renderChat(!back);
+    if (!back) $('#feed').lastElementChild?.classList.add('new');
     if (back) toast(`已補到${dayLabel(back)}`);
     navigator.storage?.persist?.();
   } catch (err) { fail(err); }
@@ -189,62 +296,135 @@ function setBackfill(day) {
   if (backfill) $('#backfill span').textContent = `補記 ${dayLabel(backfill)}`;
 }
 $('#backfill button').onclick = () => { setBackfill(null); renderChat(); };
-function writeFor(day) { document.querySelectorAll('dialog[open]').forEach(d => d.close()); setBackfill(day); show('chat'); input.focus(); }
+function writeFor(day) { document.querySelectorAll('dialog[open]').forEach(d => d.close()); /* 不等動畫，鍵盤才能直接打開 */ setBackfill(day); show('chat'); input.focus(); }
 
 /* ---------- 記錄 ---------- */
-let anchor, expanded = false;
+const CAL = 'shiri-calendar';
+let anchor, pinned = !!localStorage.getItem(CAL), expanded = localStorage.getItem(CAL) === 'open';
 const monthOf = k => k.slice(0, 7);
-const monday = k => S.addDays(k, -((S.dateOf(k).getDay() + 6) % 7));
 
-function renderLog(scroll = false) {
+function renderLog(scroll = false, hop = false) {
   const all = S.entries(), t = S.today();
   anchor ??= t;
   const d = S.dateOf(anchor), first = monthOf(anchor) + '-01';
-  // 收合時顯示兩週：選取的那週和前一週
-  const start = expanded ? monday(first) : S.addDays(monday(anchor), -7);
-  let count = 14;
-  if (expanded) { const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); count = Math.ceil((((S.dateOf(first).getDay() + 6) % 7) + last) / 7) * 7; }
+  const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(), lead = (S.dateOf(first).getDay() + 6) % 7;
+  const rows = Math.ceil((lead + last) / 7), row = Math.floor((lead + d.getDate() - 1) / 7);
   const month = [...all.values()].filter(e => monthOf(e.day) === monthOf(anchor)).sort((a, b) => a.day < b.day ? -1 : 1);
-  const move = n => {
-    let k;
-    if (expanded) { const x = new Date(d.getFullYear(), d.getMonth() + n, 1, 12); k = S.keyOf(x); if (monthOf(k) === monthOf(t)) k = t; }
-    else k = S.addDays(anchor, 7 * n);
-    anchor = k > t ? t : k; renderLog('smooth');
-  };
-  const lastShown = S.addDays(start, count - 1);
+
+  const grid = h('div.grid', {}, Array.from({ length: rows * 7 }, (_, i) => {
+    const n = i - lead + 1;
+    if (n < 1 || n > last) return h('span.cell');
+    const k = S.addDays(first, n - 1), e = all.get(k);
+    const cls = ['cell', e && 'has', n === 1 && 'first', k === t && 'today', k === anchor && 'sel', k === anchor && hop && 'hop'].filter(Boolean).join('.');
+    return h('button.' + cls, { disabled: k > t, 'aria-label': `${dayLabel(k)}${e ? '，有日記' : ''}`, 'aria-pressed': String(k === anchor), onclick: () => { anchor = k; renderLog('smooth', true); } },
+      e?.cover && pic(e.cover), h('span', {}, n === 1 ? `${d.getMonth() + 1}月` : String(n)));
+  }));
+  const toggle = h('button', { 'aria-label': `${d.getFullYear()}年${d.getMonth() + 1}月，展開或收合月曆`, onclick: () => cal.toggle() },
+    h('b', {}, `${d.getMonth() + 1}月`), String(d.getFullYear()), icon('down'));
+  const pin = h('button.pin', { 'aria-pressed': String(pinned), onclick: () => {
+    pinned = !pinned; keepCalendar();
+    pin.setAttribute('aria-pressed', pinned); pin.lastChild.textContent = pinned ? '已固定' : '固定';
+    toast(pinned ? '月曆會維持現在的大小' : '捲動日記時，月曆會自動收起');
+  } }, icon('pin'), h('span', {}, pinned ? '已固定' : '固定'));
 
   $('#calendar').replaceChildren(
-    h('div.month', {},
-      h('h1', {}, h('button', { 'aria-expanded': String(expanded), 'aria-label': `${d.getFullYear()}年${d.getMonth() + 1}月，${expanded ? '收合成一週' : '展開整個月'}`, onclick: () => toggleMonth(!expanded) },
-        h('b', {}, `${d.getMonth() + 1}月`), String(d.getFullYear()), icon('down'))),
+    h('div.month', {}, h('h1', {}, toggle),
       h('span', {}, month.length ? `${d.getMonth() + 1}月 日記 ${month.length} 篇` : `${d.getMonth() + 1}月 沒有日記`),
-      iconBtn('left', expanded ? '上個月' : '上一週', () => move(-1)),
-      iconBtn('right', expanded ? '下個月' : '下一週', () => move(1), { disabled: expanded ? monthOf(anchor) >= monthOf(t) : lastShown >= t })),
-    h('div.grid' + (expanded ? '.full' : ''), {},
-      [...'一二三四五六日'].map(w => h('i', {}, '週' + w)),
-      Array.from({ length: count }, (_, i) => {
-        const k = S.addDays(start, i), e = all.get(k);
-        const cls = ['cell', e && 'has', k === t && 'today', k === anchor && 'sel', monthOf(k) !== monthOf(anchor) && 'out'].filter(Boolean).join('.');
-        return h('button.' + cls, { disabled: k > t, 'aria-label': `${dayLabel(k)}${e ? '，有日記' : ''}`, 'aria-pressed': String(k === anchor), onclick: () => { anchor = k; renderLog('smooth'); } },
-          e?.cover && pic(e.cover), h('span', {}, String(S.dateOf(k).getDate())));
-      })),
-    dragHandle());
+      iconBtn('left', '上個月', () => moveMonth(-1)),
+      iconBtn('right', '下個月', () => moveMonth(1), { disabled: monthOf(anchor) >= monthOf(t) })),
+    h('div.grid.names', {}, [...'一二三四五六日'].map(w => h('span', {}, '週' + w))),
+    h('div.weeks', {}, grid),
+    h('div.foot', {}, h('button.handle', { 'aria-label': '展開或收合月曆', onclick: () => cal.toggle() }), pin));
+  cal.measure(rows, Math.min(Math.max(row - 1, 0), rows - 2));
 
   // 今天和選取的日子就算沒有內容，也留一列可以直接寫
-  const have = new Set(month.map(e => e.day)), rows = month.map(e => [e.day, card(e)]);
-  for (const k of new Set([t, anchor])) if (!have.has(k) && monthOf(k) === monthOf(anchor)) rows.push([k, blank(k)]);
-  rows.sort((a, b) => a[0] < b[0] ? -1 : 1);
-  $('#cards').replaceChildren(...rows.map(r => r[1]));
-  if (scroll) document.getElementById('c' + anchor)?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : scroll });
+  const have = new Set(month.map(e => e.day)), list = month.map(e => [e.day, card(e)]);
+  for (const k of new Set([t, anchor])) if (!have.has(k) && monthOf(k) === monthOf(anchor)) list.push([k, blank(k)]);
+  list.sort((a, b) => a[0] < b[0] ? -1 : 1);
+  $('#cards').replaceChildren(...list.map(r => r[1]));
+  if (scroll) document.getElementById('c' + anchor)?.scrollIntoView({ block: 'start', behavior: calm.matches ? 'auto' : scroll });
 }
-function toggleMonth(next) { if (expanded !== next) { expanded = next; renderLog('auto'); } }
-function dragHandle() {
-  let y = null;
-  return h('button.handle', { 'aria-label': expanded ? '收合月曆' : '展開月曆',
-    onpointerdown: e => { y = e.clientY; e.currentTarget.setPointerCapture(e.pointerId); },
-    onpointerup: e => { const dy = e.clientY - y; y = null; toggleMonth(Math.abs(dy) < 8 ? !expanded : dy > 0); },
-    onclick: e => { if (e.detail === 0) toggleMonth(!expanded); } }); // 鍵盤操作
+const keepCalendar = () => pinned ? localStorage.setItem(CAL, expanded ? 'open' : 'closed') : localStorage.removeItem(CAL);
+
+function moveMonth(n) {
+  const d = S.dateOf(anchor), t = S.today(), m = S.keyOf(new Date(d.getFullYear(), d.getMonth() + n, 1, 12));
+  if (monthOf(m) > monthOf(t)) return;
+  // 停在那個月最後一篇日記；沒有日記就停在月底
+  const end = S.keyOf(new Date(d.getFullYear(), d.getMonth() + n + 1, 0, 12));
+  anchor = monthOf(m) === monthOf(t) ? t : [...S.entries().keys()].filter(k => monthOf(k) === monthOf(m)).sort().at(-1) || end;
+  renderLog('auto');
+  for (const el of [$('.weeks'), $('#cards')]) anim(el, { opacity: 0, transform: `translateX(${n * 36}px)` }, 300);
 }
+
+/** 月曆的展開程度 p：0 是兩週，1 是整個月。手指拖多少就展開多少，放手後用彈簧收尾。 */
+const cal = {
+  p: 0, raf: 0,
+  measure(rows, off) {
+    const box = $('.weeks'), step = box.querySelector('.cell').getBoundingClientRect().height + 8;
+    Object.assign(this, { box, inner: box.firstChild, step, rows, off, range: Math.max(1, (rows - 2) * step) });
+    cancelAnimationFrame(this.raf);
+    this.set(expanded ? 1 : 0);
+  },
+  set(p) {
+    this.p = p;
+    const q = p < 0 ? p * .12 : p > 1 ? 1 + (p - 1) * .12 : p; // 拉過頭時有阻力
+    this.box.style.height = `${2 * this.step - 8 + q * this.range}px`;
+    this.inner.style.transform = `translateY(${-(1 - q) * this.off * this.step}px)`;
+    $('#calendar').style.setProperty('--p', Math.min(1, Math.max(0, p)));
+  },
+  /** v：每毫秒的 p 變化量 */
+  settle(open, v = 0) {
+    cancelAnimationFrame(this.raf);
+    if (expanded !== open) { expanded = open; if (pinned) keepCalendar(); }
+    const to = open ? 1 : 0;
+    if (calm.matches) return this.set(to);
+    let x = this.p - to, last = performance.now();
+    v *= 1000;
+    const tick = now => {
+      for (let dt = Math.min(.05, (now - last) / 1000); dt > 0; dt -= .004) { const h = Math.min(dt, .004); v += (-320 * x - 33 * v) * h; x += v * h; }
+      last = now;
+      if (Math.abs(x) < .001 && Math.abs(v) < .01) return this.set(to);
+      this.set(to + x);
+      this.raf = requestAnimationFrame(tick);
+    };
+    this.raf = requestAnimationFrame(tick);
+  },
+  toggle() { this.settle(!expanded); },
+};
+{
+  let mode, p0;
+  const pull = {
+    move(dx, dy) { cal.set(p0 + dy / cal.range); },
+    end(dx, dy, vx, vy) { cal.settle(Math.abs(vy) > .25 ? vy > 0 : cal.p > .5, vy / cal.range); },
+  };
+  const grab = () => { cancelAnimationFrame(cal.raf); p0 = cal.p; return true; };
+  // 在月曆上：上下拖曳展開或收合，左右滑換月份
+  gesture($('#calendar'), {
+    begin(dx, dy) { mode = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'; return grab(); },
+    move(dx, dy) {
+      if (mode === 'y') return pull.move(dx, dy);
+      const stuck = dx < 0 && monthOf(anchor) >= monthOf(S.today());
+      cal.box.style.translate = `${dx * (stuck ? .15 : .6)}px`; cal.box.style.opacity = 1 - Math.min(.6, Math.abs(dx) / 400);
+    },
+    end(dx, dy, vx, vy) {
+      if (mode === 'y') return pull.end(dx, dy, vx, vy);
+      const n = dx < 0 ? 1 : -1, stuck = n > 0 && monthOf(anchor) >= monthOf(S.today());
+      if (!stuck && (Math.abs(dx) > 70 || Math.abs(vx) > .35)) return moveMonth(n);
+      const from = { translate: cal.box.style.translate, opacity: cal.box.style.opacity };
+      cal.box.style.translate = cal.box.style.opacity = '';
+      anim(cal.box, from, 300);
+    },
+  });
+  // 在日記列表上：到頂後往下拉會展開月曆；往上捲會先收起月曆（固定時不會）
+  gesture($('#cards'), {
+    begin(dx, dy) {
+      if (Math.abs(dx) > Math.abs(dy) || pinned) return false;
+      return (dy > 0 ? !expanded && $('#cards').scrollTop <= 0 : expanded) && grab();
+    },
+    ...pull,
+  });
+}
+addEventListener('resize', () => { if (tab === 'log' && cal.box) cal.measure(cal.rows, cal.off); });
 const dateMark = k => { const d = S.dateOf(k); return h('span.d', {}, h('b', {}, String(d.getDate())), `週${WEEK[d.getDay()]}`); };
 
 function card(e) {
@@ -256,19 +436,13 @@ function card(e) {
   const words = (quote || body) && h('div.words', {}, quote && h('p.quote', {}, quote), body && h('p.body', {}, body));
   return h('button.card', { id: 'c' + e.day, onclick: () => openDay(e.day) },
     h('header', {}, dateMark(e.day), h('h2', {}, title), icon('down')),
-    n === 1 && words ? h('div.side', {}, pic(e.photos[0]), words) : [words,
-      n > 0 && collage(e.photos)]);
+    n === 1 && words ? h('div.side', {}, sideShot(e.photos[0]), words) : [words,
+      n > 0 && shots(e.photos, p => pic(p), { caps: [120, 88, 74, 58], hero: true })]);
 }
-/** 每種張數各有排法，全部顯示。3 張是一大兩小；其他分成幾列，每列最多 4 張，張數少（照片大）的排前面。 */
-function collage(photos) {
-  const n = photos.length;
-  if (n === 3) return h('div.collage.trio', {}, photos.map(p => pic(p)));
-  const rows = n === 4 ? 2 : Math.ceil(n / 4), base = Math.floor(n / rows), small = rows - n % rows;
-  return h('div.collage', {}, photos.map((p, i) => {
-    const el = pic(p);
-    el.className = 'w' + (i < small * base ? base : base + 1);
-    return el;
-  }));
+function sideShot(p) {
+  const el = pic(p), r = S.ratio(p), w = Math.min(104, 128 * r);
+  el.style.width = `${w}px`; el.style.aspectRatio = r;
+  return el;
 }
 function blank(k) {
   const now = k === S.today();
@@ -290,8 +464,8 @@ function pickPast() {
 
 /* ---------- 單日日記 ---------- */
 let dayKey;
-function openDay(k) { dayKey = k; renderDay(); const d = $('#day'); if (!d.open) d.showModal(); d.scrollTop = 0; d.querySelectorAll('textarea').forEach(grow); }
-$('#day').addEventListener('close', () => { if (tab === 'log') renderLog(); });
+function openDay(k) { dayKey = k; renderDay(); const d = $('#day'); present(d); d.scrollTop = 0; d.querySelectorAll('textarea').forEach(grow); }
+$('#day').addEventListener('close', () => { if (tab === 'log') { const top = $('#cards').scrollTop; renderLog(); $('#cards').scrollTop = top; } });
 
 function renderDay() {
   const e = S.entryOf(dayKey), d = S.dateOf(dayKey), dlg = $('#day'), top = dlg.scrollTop;
@@ -315,15 +489,15 @@ function renderDay() {
   const merge = add => S.saveDay(e.day, { body: add ? [body.value.trim(), S.autoBody(e.fresh)].filter(Boolean).join('\n\n') : body.value, bodyAt: Date.now() }).then(renderDay).catch(fail);
 
   dlg.replaceChildren(
-    h('div.bar', {}, iconBtn('left', '返回', () => dlg.close()), h('button.pill', { onclick: () => writeFor(e.day) }, e.day === S.today() ? '再寫一則' : '補記')),
+    h('div.bar', {}, iconBtn('left', '返回', () => dismiss(dlg)), h('button.pill', { onclick: () => writeFor(e.day) }, e.day === S.today() ? '再寫一則' : '補記')),
     h('div.inner', {},
       h('p.date', {}, h('b', {}, String(d.getDate())), `${d.getFullYear()}年${d.getMonth() + 1}月　週${WEEK[d.getDay()]}`),
       title,
       (e.quote || e.list.some(m => m.text)) && h('button.quote.pick' + (e.quote ? '' : '.none'), { onclick: () => pickQuote(e) }, e.quote || '＋ 挑一句當摘句'),
       body,
       e.fresh.length > 0 && h('div.note', {}, `之後又傳了 ${e.fresh.length} 則訊息`, h('span', {}, h('button', { onclick: () => merge(true) }, '加進內文'), '　', h('button', { onclick: () => merge(false) }, '略過'))),
-      e.all.length > 0 && h('div.album', {}, e.all.map(p => h('button' + (e.hidden.has(p) ? '.off' : ''), { 'aria-label': '看照片', onclick: () => view(p, e.list.find(m => m.photos.includes(p))) },
-        pic(p), e.hidden.has(p) ? h('span', {}, '已隱藏') : p === e.cover && h('span', {}, '封面')))),
+      e.all.length > 0 && h('div.album', {}, shots(e.all, p => h('button' + (e.hidden.has(p) ? '.off' : ''), { 'aria-label': '看照片', onclick: () => view(p, e.list.find(m => m.photos.includes(p))) },
+        pic(p), e.hidden.has(p) ? h('span', {}, '已隱藏') : p === e.cover && h('span', {}, '封面')), { caps: [230, 150, 110] })),
       h('div.links', {}, reset)));
   if (dlg.open) { grow(title); grow(body); dlg.scrollTop = top; }
 }
@@ -338,15 +512,15 @@ let viewing;
 function view(id, m) {
   const e = S.entryOf(m.day), dlg = $('#viewer'), hid = e.hidden.has(id);
   viewing = id;
-  const act = (label, patch) => h('button.pill', { onclick: () => S.saveDay(m.day, patch).then(() => { dlg.close(); refresh(); }).catch(fail) }, label);
+  const act = (label, patch) => h('button.pill', { onclick: () => S.saveDay(m.day, patch).then(() => { dismiss(dlg); refresh(); }).catch(fail) }, label);
   dlg.replaceChildren(
-    h('div.bar', {}, iconBtn('x', '關閉', () => dlg.close())),
+    h('div.bar', {}, iconBtn('x', '關閉', () => dismiss(dlg))),
     pic(id, 'full', `${dayLabel(m.day)}的照片`),
     h('div.links', {},
       !hid && id !== e.cover && act('設為封面', { cover: id }),
       act(hid ? '顯示在日記' : '從日記隱藏', { hidden: hid ? [...e.hidden].filter(x => x !== id) : [...e.hidden, id] }),
       h('button.pill', { onclick: () => { dlg.close(); removePhoto(id, m); } }, '刪除')));
-  if (!dlg.open) dlg.showModal();
+  present(dlg);
 }
 $('#viewer').addEventListener('close', () => S.releaseFull(viewing));
 async function removePhoto(id, m) {
@@ -373,8 +547,8 @@ $('#btn-search').onclick = () => {
       h('button.hit', { onclick: () => openDay(e.day) }, h('small', {}, `${dayLabel(e.day)}${e.title ? '　' + e.title : ''}`), ...snippet(t, words)))]
       : [h('p.empty', {}, '找不到相關的日記')]);
   };
-  $('#search').replaceChildren(h('div.bar', {}, iconBtn('left', '返回', () => $('#search').close()), box), out);
-  $('#search').showModal(); box.focus();
+  $('#search').replaceChildren(h('div.bar', {}, iconBtn('left', '返回', () => dismiss($('#search'))), box), out);
+  present($('#search')); box.focus({ preventScroll: true });
 };
 function snippet(text, words) {
   const at = Math.max(0, text.toLowerCase().indexOf(words[0]) - 20);
@@ -384,17 +558,55 @@ function snippet(text, words) {
 }
 
 /* ---------- 設定與備份 ---------- */
-const BACKUP = 'shiri-last-backup';
+const BACKUP = 'shiri-last-backup', FONT = 'shiri-font-ready';
+
+/** 分段選項：滑塊會滑到選取的項目。options 是 [值, 文字, 圖示元素] */
+function segment(label, key, options, onpick = () => {}) {
+  const at = () => options.findIndex(o => o[0] === prefs.get(key));
+  const el = h('div.seg', { role: 'radiogroup', 'aria-label': label, style: `--n:${options.length};--i:${at()}` });
+  const pick = i => {
+    prefs.set(key, options[i][0]); el.style.setProperty('--i', i); mark(); onpick(options[i][0]);
+  };
+  const mark = () => [...el.children].forEach((b, i) => { b.setAttribute('aria-checked', i === at()); b.tabIndex = i === at() ? 0 : -1; });
+  el.append(...options.map(([, text, mark], i) => h('button', { role: 'radio', onclick: () => pick(i) }, mark, text)));
+  el.addEventListener('keydown', e => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (step) { e.preventDefault(); const i = (at() + step + options.length) % options.length; pick(i); el.children[i].focus(); }
+  });
+  mark();
+  return el;
+}
+
+/** 把整套宋體先存起來，沒網路時才不會有字缺漏。 */
+let fontJob;
+function fetchFont(onProgress = () => {}) {
+  if (localStorage.getItem(FONT)) return Promise.resolve();
+  return fontJob ??= (async () => {
+    const files = [...(await (await fetch('font.css')).text()).matchAll(/url\((fonts\/[^)]+)\)/g)].map(m => m[1]);
+    let done = 0;
+    const work = async () => { for (let f; (f = files.pop());) { const r = await fetch(f); if (!r.ok) throw new Error('字體下載失敗'); await r.arrayBuffer(); onProgress(++done / (done + files.length)); } };
+    await Promise.all(Array.from({ length: 6 }, work));
+    // 只有離線快取在運作時，下載過的檔案才會留下
+    if (navigator.serviceWorker?.controller) localStorage.setItem(FONT, '1');
+  })().finally(() => { fontJob = null; });
+}
+
 $('#btn-settings').onclick = async () => {
-  const dlg = $('#settings');
-  const last = Number(localStorage.getItem(BACKUP));
-  const info = h('p', {}, last ? `上次備份：${new Date(last).toLocaleDateString('zh-TW')}` : '還沒有備份過。');
-  const make = h('button.pill.main', { onclick: async () => {
-    make.disabled = true;
+  const dlg = $('#settings'), last = Number(localStorage.getItem(BACKUP));
+  const row = (title, sub, ...right) => h('div.line', {}, h('div', {}, h('b', {}, title), sub), ...right);
+
+  // 備份
+  const info = h('small', {}, last ? `上次備份：${new Date(last).toLocaleDateString('zh-TW')}` : '還沒有備份過');
+  const bar = h('i'), meter = h('div.meter', { hidden: true }, bar);
+  const progress = (i, n) => { meter.hidden = false; bar.style.width = `${n ? i / n * 100 : 100}%`; };
+  const make = h('button.pill', { onclick: async () => {
+    make.disabled = true; info.textContent = '正在整理…'; progress(0, 1);
     try {
-      const file = await S.exportBackup((i, n) => { make.textContent = `整理照片 ${i}/${n}`; });
+      const file = await S.exportBackup(progress);
+      progress(1, 1);
+      info.textContent = `備份檔準備好了，${size(file.size)}`;
       // 分享面板必須由點擊直接觸發，所以先準備好檔案，再讓使用者按一次
-      const save = h('button.pill.main', { onclick: async () => {
+      make.replaceWith(h('button.pill', { onclick: async () => {
         try {
           if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
           else {
@@ -402,35 +614,55 @@ $('#btn-settings').onclick = async () => {
             setTimeout(() => URL.revokeObjectURL(a.href), 60000);
           }
           localStorage.setItem(BACKUP, Date.now());
-          info.textContent = '備份檔已交給你保存。';
+          info.textContent = '備份檔已交給你保存'; meter.hidden = true;
         } catch (e) { if (e.name !== 'AbortError') fail(e); }
-      } }, `儲存備份檔（${size(file.size)}）`);
-      make.replaceWith(save);
-    } catch (e) { fail(e); make.disabled = false; make.textContent = '建立備份'; }
-  } }, '建立備份');
+      } }, '儲存'));
+    } catch (e) { fail(e); make.disabled = false; meter.hidden = true; info.textContent = '備份沒有完成'; }
+  } }, '備份');
+
+  // 還原
   const pick = h('input', { type: 'file', accept: '.zip,application/zip', hidden: true });
-  const load = h('button.pill', { onclick: () => pick.click() }, '選擇備份檔');
+  const loadInfo = h('small', {}, '合併進來，現有的日記不會被刪除');
+  const load = h('button.line', { onclick: () => pick.click() }, h('div', {}, h('b', {}, '從備份還原'), loadInfo), icon('right'));
   pick.onchange = async () => {
-    const f = pick.files[0]; pick.value = '';
+    const f = pick.files[0], text = loadInfo.textContent; pick.value = '';
     if (!f) return;
-    load.disabled = true; load.textContent = '匯入中…';
+    load.disabled = true; loadInfo.textContent = '匯入中…';
     try {
-      const r = await S.importBackup(f, (i, n) => { load.textContent = `匯入照片 ${i}/${n}`; });
+      const r = await S.importBackup(f, (i, n) => { loadInfo.textContent = `匯入照片 ${i}/${n}`; });
       refresh(); toast(r.msgs ? `已匯入 ${r.msgs} 則訊息、${r.photos} 張照片` : '沒有新的訊息需要匯入');
     } catch (e) { fail(e); }
-    load.disabled = false; load.textContent = '選擇備份檔';
+    load.disabled = false; loadInfo.textContent = text;
   };
-  const usage = h('p', {}, '日記只存在這台裝置的這個瀏覽器裡，不會上傳。刪除主畫面的 app 或清除網站資料，日記會一起消失。');
+
+  // 字體
+  const fontInfo = h('small', {}, prefs.get('font') === 'serif' && localStorage.getItem(FONT) ? '宋體已下載，離線也能用' : '宋體需下載約 6 MB');
+  const chooseFont = v => {
+    if (v !== 'serif' || localStorage.getItem(FONT)) return;
+    fetchFont(p => { fontInfo.textContent = `下載宋體 ${Math.round(p * 100)}%`; })
+      .then(() => { fontInfo.textContent = '宋體已下載'; }, () => { fontInfo.textContent = '宋體沒有下載完，連上網路後會再試一次'; });
+  };
+  const used = h('span', {}, '計算中'), count = S.entries().size;
+
   dlg.replaceChildren(
-    h('div.bar', {}, iconBtn('left', '返回', () => dlg.close()), h('h1', {}, '設定'), h('span.icon', {})),
-    h('div.inner', {},
-      h('section.set', {}, h('h2', {}, '備份'), info, make),
-      h('section.set', {}, h('h2', {}, '還原'), h('p', {}, '把備份檔合併進來，現有的日記不會被刪除。'), load, pick),
-      h('section.set', {}, h('h2', {}, '資料存放'), usage),
-      h('section.set', {}, h('h2', {}, '換日時間'), h('p', {}, '凌晨 4 點前寫的內容，算在前一天。'))));
-  dlg.showModal();
+    h('header', {}, h('h1', {}, '設定'), iconBtn('x', '關閉', () => dismiss(dlg))),
+    h('div.scroll', {},
+      h('div.group', {}, row('備份日記', info, make), meter, load, pick),
+      count > 0 && h('p.streak', {}, icon('sun'), `已經記下 ${count} 天`),
+      h('h2', {}, '外觀'),
+      h('div.group', {}, segment('外觀', 'theme', [['auto', '自動', h('i.dot.auto')], ['light', '淺色', h('i.dot.light')], ['dark', '深色', h('i.dot')]])),
+      h('h2', {}, '日記文字'),
+      h('div.group', {},
+        row('字體', fontInfo, segment('字體', 'font', [['sans', '黑體'], ['serif', '宋體']], chooseFont)),
+        row('粗細', null, segment('粗細', 'weight', [['normal', '正常'], ['bold', '粗體']])),
+        row('大小', null, segment('大小', 'size', [['s', '小'], ['m', '標準'], ['l', '大']])),
+        h('div.sample', { 'aria-hidden': 'true' }, h('b', {}, '傍晚的風很舒服'), h('p', {}, '多繞了一條沒走過的巷子，發現一間還亮著燈的書店。'))),
+      h('h2', {}, '資料'),
+      h('div.group', {}, row('換日時間', h('small', {}, '在這之前寫的內容，算在前一天'), h('span', {}, '凌晨 4:00')), row('已使用空間', null, used)),
+      h('p.fine', {}, '日記只存在這台裝置裡，不會上傳。刪除主畫面的 app 或清除網站資料，日記會一起消失，請記得備份。')));
+  present(dlg);
   const est = await navigator.storage?.estimate?.().catch(() => null);
-  if (est?.usage) usage.append(` 目前約用了 ${size(est.usage)}。`);
+  used.textContent = est?.usage ? size(est.usage) : '無法取得';
 };
 const size = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
 
@@ -456,6 +688,7 @@ try {
   await S.init();
   input.value = localStorage.getItem(DRAFT) || '';
   show('chat'); syncComposer();
+  if (prefs.get('font') === 'serif') fetchFont().catch(() => {});
 } catch (e) {
   console.error(e);
   $('#feed').replaceChildren(h('div.hello', {}, h('h1', {}, '打不開日記'), h('p', {}, '瀏覽器不允許儲存資料。如果正在使用私密瀏覽，請改用一般視窗。')));

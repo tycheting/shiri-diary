@@ -72,6 +72,7 @@ export async function init() {
     };
   });
   await reload();
+  await loadSizes();
 }
 async function reload() {
   msgs.clear(); days.clear();
@@ -85,6 +86,7 @@ export async function saveMsg(m, newPhotos = []) {
     for (const p of newPhotos) s('photos').put(p);
     s('msgs').put(m);
   });
+  for (const p of newPhotos) setSize(p);
   msgs.set(m.id, m);
 }
 export async function deleteMsg(id) {
@@ -130,18 +132,34 @@ export function entryOf(key, list = sorted().filter(m => m.day === key)) {
 }
 
 /* ---------- 照片 ---------- */
-const urls = new Map();
+// 長寬比要在畫面排版前就知道，照片才能完整顯示又不跳動。只是快取，遺失會重建
+const SIZES = 'shiri-ratios', ratios = new Map();
+function setSize(p) { if (p.w && p.h) { ratios.set(p.id, +(p.w / p.h).toFixed(3)); clearTimeout(setSize.t); setSize.t = setTimeout(keepSizes, 300); } }
+function keepSizes() { try { localStorage.setItem(SIZES, JSON.stringify([...ratios])); } catch {} }
+export const ratio = id => ratios.get(id) || 1;
+async function loadSizes() {
+  try { for (const [k, v] of JSON.parse(localStorage.getItem(SIZES)) || []) ratios.set(k, v); } catch {}
+  const used = new Set([...msgs.values()].flatMap(m => m.photos));
+  for (const k of ratios.keys()) if (!used.has(k)) ratios.delete(k);
+  for (const id of used) if (!ratios.has(id)) { const p = await req(read('photos').get(id)); if (p) setSize(p); }
+}
+
+const urls = new Map(), ready = new Map();
+/** 已經載入過的網址，可以立刻顯示，重畫時不會閃。 */
+export const photoNow = (id, kind = 'thumb') => ready.get(kind + id);
 export function photoUrl(id, kind = 'thumb') {
   const k = kind + id;
   if (!urls.has(k)) urls.set(k, req(read('photos').get(id)).then(p => {
     if (!p) throw new Error('找不到照片');
-    return URL.createObjectURL(new Blob([p[kind]], { type: p.type }));
+    const u = URL.createObjectURL(new Blob([p[kind]], { type: p.type }));
+    ready.set(k, u);
+    return u;
   }));
   return urls.get(k);
 }
 export function releaseFull(id) {
   const u = urls.get('full' + id);
-  if (u) { urls.delete('full' + id); u.then(x => setTimeout(() => URL.revokeObjectURL(x), 1000), () => {}); }
+  if (u) { urls.delete('full' + id); ready.delete('full' + id); u.then(x => setTimeout(() => URL.revokeObjectURL(x), 1000), () => {}); }
 }
 export async function makePhoto(file) {
   const src = URL.createObjectURL(file);
@@ -282,5 +300,6 @@ export async function importBackup(file, onProgress = () => {}) {
     for (const d of newDays) s('days').put(d);
   });
   await reload();
+  await loadSizes();
   return { msgs: newMsgs.length, photos: todo.length };
 }
