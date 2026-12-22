@@ -106,7 +106,7 @@ function hold(el, fn) {
     if (e.touches.length > 1) return;
     ({ clientX: x, clientY: y } = e.touches[0]);
     el.classList.add('held');
-    timer = setTimeout(fire, 650);
+    timer = setTimeout(fire, 480);
   }, { passive: true });
   el.addEventListener('touchmove', e => { if (Math.hypot(e.touches[0].clientX - x, e.touches[0].clientY - y) > 10) stop(); }, { passive: true });
   el.addEventListener('touchend', e => { stop(); touching = false; if (fired && e.cancelable) e.preventDefault(); setTimeout(() => { fired = false; }, 400); });
@@ -293,7 +293,7 @@ function renderChat(toBottom = false) {
   let day;
   for (const m of list) {
     if (m.day !== day) out.push(h('div.sep', {}, dayLabel(day = m.day)));
-    out.push(h('div.msg', {}, h('time', {}, clock(m.ts)), hold(h('div.stack', {},
+    out.push(h('div.msg' + (m.id === editing?.m.id ? '.editing' : ''), { 'data-id': m.id }, h('time', {}, clock(m.ts)), hold(h('div.stack', {},
       m.photos.length > 0 && shots(m.photos, p => h('button', { 'aria-label': '看照片', onclick: () => view(p, m.photos.map(x => [x, m])) }, pic(p)), { caps: [190, 120, 94, 70] }),
       m.song && songCard(m.song, { cls: '.mine' }),
       m.text && h('button.bubble', { 'aria-haspopup': 'dialog', onclick: e => { if (e.detail === 0) msgMenu(m); /* 鍵盤操作 */ } }, m.text)), () => msgMenu(m))));
@@ -328,32 +328,69 @@ function strip(photos, make, height) {
 function msgMenu(m) {
   sheet(
     option('編輯', () => editMsg(m)),
+    option('改時間', () => editTime(m)),
     m.text && option('設為當天摘句', () => S.saveDay(m.day, { quote: m.text }).then(() => { refresh(); toast('已設為摘句'); }).catch(fail)),
     m.text && option('複製文字', () => navigator.clipboard.writeText(m.text).then(() => toast('已複製'), fail)),
     option('看這天的日記', () => openDay(m.day)),
-    m.song && (m.text || m.photos.length > 0) && option('移除歌曲', () => { const { song, ...rest } = m; S.saveMsg(rest).then(() => { refresh(); toast('已移除歌曲', '復原', () => S.saveMsg(m).then(refresh, fail)); }).catch(fail); }, '.danger'),
+    m.song && (m.text || m.photos.length > 0) && option('移除歌曲', () => { const { song, ...rest } = m; S.saveMsg(rest).then(() => { endEdit(m); refresh(); toast('已移除歌曲', '復原', () => S.saveMsg(m).then(refresh, fail)); }).catch(fail); }, '.danger'),
     option('刪除', () => removeMsg(m), '.danger'));
 }
 async function removeMsg(m) {
   try {
-    await S.deleteMsg(m.id); refresh();
+    await S.deleteMsg(m.id); endEdit(m); refresh();
     toast('已刪除', '復原', () => S.saveMsg(m).then(refresh, fail));
   } catch (e) { fail(e); }
 }
-function editMsg(m) {
-  const d = new Date(m.ts - new Date(m.ts).getTimezoneOffset() * 60000);
-  const text = h('textarea', { rows: '5' }); text.value = m.text;
-  const time = h('input', { type: 'datetime-local' }); time.value = d.toISOString().slice(0, 16);
-  sheet(h('label', {}, '內容', text), h('label', {}, '時間', time),
+function editTime(m) {
+  const old = new Date(m.ts - new Date(m.ts).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const time = h('input', { type: 'datetime-local' }); time.value = old;
+  sheet(h('label', {}, '時間', time),
     h('div.links', {}, h('button.pill.main', { onclick: async () => {
-      const t = text.value.trim();
-      if (!t && !m.photos.length && !m.song) return toast('內容不能是空的');
-      let { ts, day } = m;
-      if (time.value && time.value !== d.toISOString().slice(0, 16)) { ts = new Date(time.value).getTime(); day = S.dayOfTs(ts); }
+      if (!time.value || time.value === old) return closeSheet();
+      const ts = new Date(time.value).getTime();
       if (ts > Date.now() + 60000) return toast('時間不能在未來');
-      try { await S.saveMsg({ ...m, text: t, ts, day }); closeSheet(); refresh(); } catch (e) { fail(e); }
+      try { await S.saveMsg({ ...m, ts, day: S.dayOfTs(ts) }); endEdit(m); closeSheet(); refresh(); } catch (e) { fail(e); }
     } }, '儲存'), h('button.pill', { onclick: closeSheet }, '取消')));
 }
+
+/* 在輸入列裡編輯：訊息的文字、照片、歌曲放回輸入列，原本打到一半的內容先收著，結束後放回來 */
+let editing = null; // { m, stash }
+function editMsg(m) {
+  if (busy) return toast('等目前的內容處理完再編輯');
+  document.querySelectorAll('dialog[open]').forEach(d => d.close()); // 不等動畫，鍵盤才能直接打開
+  const stash = editing ? editing.stash : { text: input.value, tray, picked };
+  editing = { m, stash };
+  input.value = m.text;
+  tray = m.photos.map(id => ({ id, kept: true }));
+  picked = m.song ? { song: m.song, cover: Promise.resolve(m.song.cover ? { id: m.song.cover, kept: true } : null) } : null;
+  const all = S.sorted(), at = all.findIndex(x => x.id === m.id);
+  limit = Math.max(limit, all.length - at + 10);
+  $('#editing small').textContent = m.text.replace(/\s+/g, ' ').slice(0, 80) || (m.photos.length ? `${m.photos.length} 張照片` : m.song?.name || '');
+  if (tab !== 'chat') show('chat');
+  paintEdit();
+  input.focus({ preventScroll: true }); input.setSelectionRange(input.value.length, input.value.length);
+  follow();
+}
+/** 結束編輯。給了 m 就只在正好編輯那則時結束（例如它被刪除或從別處改過）。 */
+function endEdit(m) {
+  if (!editing || (m && editing.m.id !== m.id)) return;
+  ({ text: input.value, tray, picked } = editing.stash);
+  editing = null; paintEdit();
+}
+function paintEdit() {
+  $('#editing').hidden = !editing;
+  $('#backfill').hidden = !!editing || !backfill;
+  $('#btn-send').setAttribute('aria-label', editing ? '儲存修改' : '送出');
+  $('#btn-send use').setAttribute('href', editing ? '#i-check' : '#i-send');
+  for (const el of document.querySelectorAll('.msg')) el.classList.toggle('editing', el.dataset.id === editing?.m.id);
+  renderTray(); syncComposer();
+}
+/** 鍵盤彈出或輸入列變高時，讓正在看的地方留在畫面上：編輯時是那則訊息，平常是最底下。 */
+function follow() {
+  const el = editing && $('.msg.editing');
+  el ? el.scrollIntoView({ block: 'nearest' }) : $('#feed').scrollTop = $('#feed').scrollHeight;
+}
+$('#editing button').addEventListener('click', () => endEdit());
 
 const input = $('#text');
 let busy = false;
@@ -362,8 +399,9 @@ function syncComposer() {
   grow(input);
   $('#btn-send').disabled = busy || (!input.value.trim() && !tray.length && !picked);
 }
-input.oninput = () => { localStorage.setItem(DRAFT, input.value); syncComposer(); };
+input.oninput = () => { if (!editing) localStorage.setItem(DRAFT, input.value); syncComposer(); };
 input.onkeydown = e => {
+  if (e.key === 'Escape' && editing && !e.isComposing) return endEdit();
   // 電腦上 Enter 送出；手機上 Enter 換行。注音、拼音選字中的 Enter 不算
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && matchMedia('(pointer: fine)').matches) {
     e.preventDefault(); $('#composer').requestSubmit();
@@ -371,17 +409,27 @@ input.onkeydown = e => {
 };
 $('#composer').onsubmit = async e => {
   e.preventDefault();
-  const text = input.value.trim(), photos = tray, choice = picked;
+  const text = input.value.trim(), photos = tray, choice = picked, ed = editing;
   if (busy || (!text && !photos.length && !choice)) return;
   busy = true; syncComposer();
   const ts = backfill ? S.tsOnDay(backfill) : Date.now();
   try {
     // 封面存進手機，離線和備份都看得到；太慢就先用網路上的圖
     const cover = choice && await Promise.race([choice.cover, new Promise(r => setTimeout(r, 5000, null))]);
+    const added = photos.filter(p => !p.kept);
+    if (cover && !cover.kept) added.push(cover);
+    if (ed) {
+      // 時間、日期、建立時間都照舊
+      const { song, ...rest } = ed.m;
+      await S.saveMsg({ ...rest, text, photos: photos.map(p => p.id), ...(choice && { song: { ...choice.song, cover: cover?.id || null } }) }, added);
+      if (editing === ed) endEdit();
+      busy = false; syncComposer();
+      return renderChat();
+    }
     await S.saveMsg({
       id: S.uid(), ts, day: backfill || S.dayOfTs(ts), text, photos: photos.map(p => p.id),
       ...(choice && { song: { ...choice.song, cover: cover?.id || null } }), created: Date.now(),
-    }, cover && !cover.kept ? [...photos, cover] : photos);
+    }, added);
     if (picked === choice) picked = null;
     if (input.value.trim() === text) { input.value = ''; localStorage.removeItem(DRAFT); }
     tray = tray.filter(p => !photos.includes(p)); renderTray();
@@ -399,7 +447,7 @@ $('#file').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
   busy = true; syncComposer();
   for (const f of files) {
-    try { tray = [...tray, await S.makePhoto(f)]; renderTray(); }
+    try { const p = await S.makePhoto(f); tray = [...tray, p]; renderTray(); }
     catch (err) { console.error(err); toast('有照片無法讀取，已略過'); }
   }
   busy = false; syncComposer();
@@ -409,19 +457,20 @@ function renderTray() {
   trayUrls.forEach(URL.revokeObjectURL); trayUrls = [];
   $('#tray').hidden = !tray.length && !picked;
   $('#tray').replaceChildren(...tray.map(p => {
-    const src = URL.createObjectURL(new Blob([p.thumb], { type: p.type })); trayUrls.push(src);
-    return h('div', {}, h('img', { src, alt: '待送出的照片' }),
+    const src = p.kept ? '' : URL.createObjectURL(new Blob([p.thumb], { type: p.type }));
+    if (src) trayUrls.push(src);
+    return h('div', {}, p.kept ? pic(p.id, 'thumb', '訊息裡的照片') : h('img', { src, alt: '待送出的照片' }),
       h('button.icon.small', { 'aria-label': '移除照片', onclick: () => { tray = tray.filter(x => x !== p); renderTray(); syncComposer(); } }, icon('x')));
   }), ...picked ? [h('div.chip', {}, songArt(picked.song), h('p', {}, h('b', {}, picked.song.name), h('small', {}, picked.song.artist)),
     h('button.icon.small', { 'aria-label': '移除歌曲', onclick: () => { picked = null; renderTray(); syncComposer(); } }, icon('x')))] : []);
 }
 function setBackfill(day) {
   backfill = day && day !== S.today() ? day : null;
-  $('#backfill').hidden = !backfill;
+  $('#backfill').hidden = !!editing || !backfill;
   if (backfill) $('#backfill span').textContent = `補記 ${dayLabel(backfill)}`;
 }
 $('#backfill button').onclick = () => { setBackfill(null); renderChat(); };
-function writeFor(day) { document.querySelectorAll('dialog[open]').forEach(d => d.close()); /* 不等動畫，鍵盤才能直接打開 */ setBackfill(day); show('chat'); input.focus(); }
+function writeFor(day) { document.querySelectorAll('dialog[open]').forEach(d => d.close()); /* 不等動畫，鍵盤才能直接打開 */ endEdit(); setBackfill(day); show('chat'); input.focus(); }
 
 /* ---------- 記錄 ---------- */
 const CAL = 'shiri-calendar';
@@ -731,7 +780,7 @@ $('#viewer').addEventListener('close', () => { S.releaseFull(viewing); viewing =
 async function removePhoto(id, m) {
   const photos = m.photos.filter(p => p !== id);
   if (!photos.length && !m.text && !m.song) return removeMsg(m);
-  try { await S.saveMsg({ ...m, photos }); refresh(); toast('已刪除照片', '復原', () => S.saveMsg(m).then(refresh, fail)); } catch (e) { fail(e); }
+  try { await S.saveMsg({ ...m, photos }); endEdit(m); refresh(); toast('已刪除照片', '復原', () => S.saveMsg(m).then(refresh, fail)); } catch (e) { fail(e); }
 }
 
 /* ---------- 搜尋 ---------- */
@@ -885,7 +934,7 @@ function fit() {
   document.documentElement.style.setProperty('--vh', vv.height + 'px');
   document.documentElement.classList.toggle('keyboard', kb);
   $('#app').style.top = vv.offsetTop + 'px';
-  if (tab === 'chat' && document.activeElement === input) $('#feed').scrollTop = $('#feed').scrollHeight;
+  if (tab === 'chat' && document.activeElement === input) follow();
 }
 if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', () => { $('#app').style.top = vv.offsetTop + 'px'; }); document.addEventListener('focusin', fit); document.addEventListener('focusout', () => setTimeout(fit)); fit(); }
 
