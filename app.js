@@ -65,7 +65,7 @@ function show(next) {
     $('#view-' + t).hidden = t !== tab;
     $('#tab-' + t).setAttribute('aria-selected', t === tab);
   }
-  tab === 'chat' ? renderChat(true) : renderLog();
+  tab === 'chat' ? renderChat(true) : renderLog('auto');
 }
 $('#tab-chat').onclick = () => show('chat');
 $('#tab-log').onclick = () => show('log');
@@ -92,13 +92,15 @@ function renderChat(toBottom = false) {
   for (const m of list) {
     if (m.day !== day) out.push(h('div.sep', {}, dayLabel(day = m.day)));
     out.push(h('div.msg', {}, h('time', {}, clock(m.ts)), h('div.stack', {},
-      m.photos.length > 0 && h('div.pics', {}, m.photos.map(p => h('button', { 'aria-label': '看照片', onclick: () => view(p, m) }, pic(p)))),
+      m.photos.length > 0 && h('div.pics', { style: picSize(m.photos.length) }, m.photos.map(p => h('button', { 'aria-label': '看照片', onclick: () => view(p, m) }, pic(p)))),
       m.text && h('button.bubble', { 'aria-haspopup': 'dialog', onclick: () => msgMenu(m) }, m.text))));
   }
   feed.replaceChildren(...out);
   feed.scrollTop = toBottom || near ? feed.scrollHeight : top;
   $('#text').placeholder = backfill ? '那天發生了什麼？' : PROMPTS[S.dateOf(S.today()).getDate() % PROMPTS.length];
 }
+
+const picSize = n => n > 3 ? '' : `--cols:${n};--w:${[0, 168, 110, 94][n]}px`;
 
 function msgMenu(m) {
   sheet(
@@ -198,47 +200,81 @@ function renderLog(scroll = false) {
   const all = S.entries(), t = S.today();
   anchor ??= t;
   const d = S.dateOf(anchor), first = monthOf(anchor) + '-01';
-  const start = monday(expanded ? first : anchor);
-  let count = 7;
+  // 收合時顯示兩週：選取的那週和前一週
+  const start = expanded ? monday(first) : S.addDays(monday(anchor), -7);
+  let count = 14;
   if (expanded) { const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); count = Math.ceil((((S.dateOf(first).getDay() + 6) % 7) + last) / 7) * 7; }
-  const month = [...all.values()].filter(e => monthOf(e.day) === monthOf(anchor)).sort((a, b) => a.day < b.day ? 1 : -1);
+  const month = [...all.values()].filter(e => monthOf(e.day) === monthOf(anchor)).sort((a, b) => a.day < b.day ? -1 : 1);
   const move = n => {
     let k;
     if (expanded) { const x = new Date(d.getFullYear(), d.getMonth() + n, 1, 12); k = S.keyOf(x); if (monthOf(k) === monthOf(t)) k = t; }
     else k = S.addDays(anchor, 7 * n);
-    anchor = k > t ? t : k; renderLog(true);
+    anchor = k > t ? t : k; renderLog('smooth');
   };
   const lastShown = S.addDays(start, count - 1);
 
   $('#calendar').replaceChildren(
     h('div.month', {},
-      h('h1', {}, h('button', { 'aria-expanded': String(expanded), 'aria-label': `${d.getFullYear()}年${d.getMonth() + 1}月，${expanded ? '收合成一週' : '展開整個月'}`, onclick: () => { expanded = !expanded; renderLog(); } },
+      h('h1', {}, h('button', { 'aria-expanded': String(expanded), 'aria-label': `${d.getFullYear()}年${d.getMonth() + 1}月，${expanded ? '收合成一週' : '展開整個月'}`, onclick: () => toggleMonth(!expanded) },
         h('b', {}, `${d.getMonth() + 1}月`), String(d.getFullYear()), icon('down'))),
-      h('span', {}, `${month.length} 篇`),
+      h('span', {}, month.length ? `${d.getMonth() + 1}月 日記 ${month.length} 篇` : `${d.getMonth() + 1}月 沒有日記`),
       iconBtn('left', expanded ? '上個月' : '上一週', () => move(-1)),
       iconBtn('right', expanded ? '下個月' : '下一週', () => move(1), { disabled: expanded ? monthOf(anchor) >= monthOf(t) : lastShown >= t })),
     h('div.grid' + (expanded ? '.full' : ''), {},
-      [...'一二三四五六日'].map(w => h('i', {}, w)),
+      [...'一二三四五六日'].map(w => h('i', {}, '週' + w)),
       Array.from({ length: count }, (_, i) => {
         const k = S.addDays(start, i), e = all.get(k);
         const cls = ['cell', e && 'has', k === t && 'today', k === anchor && 'sel', monthOf(k) !== monthOf(anchor) && 'out'].filter(Boolean).join('.');
-        return h('button.' + cls, { disabled: k > t, 'aria-label': `${dayLabel(k)}${e ? '，有日記' : ''}`, 'aria-pressed': String(k === anchor), onclick: () => { anchor = k; renderLog(true); if (!e) offerWrite(k); } },
+        return h('button.' + cls, { disabled: k > t, 'aria-label': `${dayLabel(k)}${e ? '，有日記' : ''}`, 'aria-pressed': String(k === anchor), onclick: () => { anchor = k; renderLog('smooth'); } },
           e?.cover && pic(e.cover), h('span', {}, String(S.dateOf(k).getDate())));
-      })));
+      })),
+    dragHandle());
 
-  $('#cards').replaceChildren(...month.length ? month.map(card)
-    : [h('div.empty', {}, h('p', {}, '這個月還沒有日記'), h('div.links', { style: 'justify-content:center' }, h('button.pill', { onclick: () => writeFor(anchor) }, anchor === t ? '寫今天' : '補記這天')))]);
-  if (scroll) document.getElementById('c' + anchor)?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  // 今天和選取的日子就算沒有內容，也留一列可以直接寫
+  const have = new Set(month.map(e => e.day)), rows = month.map(e => [e.day, card(e)]);
+  for (const k of new Set([t, anchor])) if (!have.has(k) && monthOf(k) === monthOf(anchor)) rows.push([k, blank(k)]);
+  rows.sort((a, b) => a[0] < b[0] ? -1 : 1);
+  $('#cards').replaceChildren(...rows.map(r => r[1]));
+  if (scroll) document.getElementById('c' + anchor)?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : scroll });
 }
-const offerWrite = k => toast(`${dayLabel(k)}沒有紀錄`, k === S.today() ? '寫一則' : '補記', () => writeFor(k));
+function toggleMonth(next) { if (expanded !== next) { expanded = next; renderLog('auto'); } }
+function dragHandle() {
+  let y = null;
+  return h('button.handle', { 'aria-label': expanded ? '收合月曆' : '展開月曆',
+    onpointerdown: e => { y = e.clientY; e.currentTarget.setPointerCapture(e.pointerId); },
+    onpointerup: e => { const dy = e.clientY - y; y = null; toggleMonth(Math.abs(dy) < 8 ? !expanded : dy > 0); },
+    onclick: e => { if (e.detail === 0) toggleMonth(!expanded); } }); // 鍵盤操作
+}
+const dateMark = k => { const d = S.dateOf(k); return h('span.d', {}, h('b', {}, String(d.getDate())), `週${WEEK[d.getDay()]}`); };
 
 function card(e) {
-  const d = S.dateOf(e.day), n = Math.min(3, e.photos.length);
+  const n = Math.min(3, e.photos.length);
+  // 沒取標題時，用第一行當標題
+  const lines = e.body.replace(/\n{2,}/g, '\n').split('\n');
+  const title = e.title || lines.shift() || e.quote || `${e.photos.length} 張照片`;
+  const body = lines.join('\n').trim(), quote = e.quote !== title && e.quote;
+  const words = (quote || body) && h('div.words', {}, quote && h('p.quote', {}, quote), body && h('p.body', {}, body));
   return h('button.card', { id: 'c' + e.day, onclick: () => openDay(e.day) },
-    h('header', {}, h('span.d', {}, h('b', {}, String(d.getDate())), `週${WEEK[d.getDay()]}`), e.title && h('h2', {}, e.title)),
-    e.quote && h('p.quote', {}, e.quote),
-    e.body && h('p.body', {}, e.body.replace(/\n{2,}/g, '\n')),
-    n > 0 && h('div.collage.n' + n, {}, e.photos.slice(0, 3).map((p, i) => h('div', {}, pic(p), i === 2 && e.photos.length > 3 && h('em', {}, `+${e.photos.length - 3}`)))));
+    h('header', {}, dateMark(e.day), h('h2', {}, title), icon('down')),
+    n === 1 && words ? h('div.side', {}, pic(e.photos[0]), words) : [words,
+      n > 0 && h('div.collage.n' + n, {}, e.photos.slice(0, 3).map((p, i) => h('div', {}, pic(p), i === 2 && e.photos.length > 3 && h('em', {}, `+${e.photos.length - 3}`))))]);
+}
+function blank(k) {
+  const now = k === S.today();
+  return h('div.card.blank', { id: 'c' + k },
+    h('header', {}, dateMark(k), h('h2', {}, now ? '今天還沒有紀錄' : '這天沒有紀錄')),
+    h('div.words', {}, h('p.body', {}, now ? '傳一則訊息，就會排進這裡' : '想起什麼，隨時可以補上'),
+      h('div.acts', {}, h('button.go', { onclick: () => writeFor(k) }, h('span', {}, icon('pen')), now ? '寫一則' : '補寫'),
+        now && h('button', { onclick: pickPast }, '＋ 補寫過去的日子'))));
+}
+function pickPast() {
+  const max = S.addDays(S.today(), -1), date = h('input', { type: 'date', max });
+  date.value = max;
+  sheet(h('label', {}, '要補寫哪一天？', date),
+    h('div.links', {}, h('button.pill.main', { onclick: () => {
+      if (!date.value || date.value > max) return toast('請選今天以前的日子');
+      closeSheet(); writeFor(date.value);
+    } }, '開始寫'), h('button.pill', { onclick: closeSheet }, '取消')));
 }
 
 /* ---------- 單日日記 ---------- */
@@ -388,6 +424,8 @@ $('#btn-settings').onclick = async () => {
 const size = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
 
 /* ---------- 啟動 ---------- */
+// iPhone 會在點小於 16px 的輸入框時放大畫面；這個設定只關掉自動放大，仍可用手指縮放
+if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) $('meta[name=viewport]').content += ', maximum-scale=1';
 const vv = window.visualViewport;
 function fit() {
   const kb = window.innerHeight - vv.height > 120;
