@@ -111,7 +111,7 @@ function dragToClose(d, axis) {
     },
   });
 }
-for (const [id, axis] of [['#settings', 'y'], ['#sheet', 'y'], ['#viewer', 'y'], ['#day', 'x'], ['#search', 'x']]) dragToClose($(id), axis);
+for (const [id, axis] of [['#settings', 'y'], ['#songs', 'y'], ['#sheet', 'y'], ['#viewer', 'y'], ['#day', 'x'], ['#search', 'x']]) dragToClose($(id), axis);
 
 let toastTimer;
 function toast(text, action, fn) {
@@ -131,7 +131,7 @@ function sheet(...kids) {
 }
 const closeSheet = () => dismiss($('#sheet'));
 const option = (label, fn, cls = '') => h('button' + cls, { onclick: () => { closeSheet(); fn(); } }, label);
-for (const id of ['#sheet', '#viewer', '#settings']) $(id).addEventListener('click', e => {
+for (const id of ['#sheet', '#viewer', '#settings', '#songs']) $(id).addEventListener('click', e => {
   if (e.target !== e.currentTarget) return;
   const r = e.currentTarget.getBoundingClientRect();
   if (id === '#viewer' || e.clientY < r.top || e.clientX < r.left || e.clientX > r.right) dismiss(e.currentTarget);
@@ -157,6 +157,99 @@ function refresh() {
   if ($('#day').open) renderDay();
 }
 
+/* ---------- 歌曲卡片與試聽 ---------- */
+const player = new Audio();
+player.preload = 'none';
+let playing = null; // 正在試聽的歌曲 id
+function paintPlayer() {
+  for (const el of document.querySelectorAll('.disc')) {
+    const on = el.dataset.song === playing;
+    el.classList.toggle('on', on);
+    el.setAttribute('aria-label', `${on ? '暫停' : '試聽'} ${el.dataset.name}`);
+    el.querySelector('use').setAttribute('href', on ? '#i-pause' : '#i-play');
+  }
+}
+function stopSong() { playing = null; player.pause(); paintPlayer(); }
+async function toggleSong(song) {
+  if (playing === song.id) return stopSong();
+  playing = song.id;
+  document.documentElement.style.setProperty('--t', 0);
+  paintPlayer();
+  try {
+    if (!song.preview) throw new Error('這首歌沒有試聽');
+    player.src = song.preview;
+    await player.play();
+  } catch (e) {
+    if (e.name === 'AbortError' || playing !== song.id) return; // 換了別首
+    try {
+      // 試聽網址可能過期，重新查一次
+      const again = navigator.onLine && await S.lookupSong(song.id);
+      if (playing !== song.id) return;
+      if (!again?.preview || again.preview === song.preview) throw e;
+      player.src = again.preview; await player.play();
+    } catch { stopSong(); toast(navigator.onLine ? '這首歌目前不能試聽' : '試聽需要網路'); }
+  }
+}
+player.addEventListener('timeupdate', () => document.documentElement.style.setProperty('--t', player.duration ? player.currentTime / player.duration : 0));
+player.addEventListener('ended', stopSong);
+player.addEventListener('pause', () => { if (playing && !player.ended && player.currentTime > 0 && document.hidden) stopSong(); });
+
+function songArt(song) {
+  if (song.cover) return pic(song.cover);
+  const el = h('img', { alt: '', draggable: false, referrerpolicy: 'no-referrer', loading: 'lazy' });
+  if (song.art) el.src = song.art;
+  return el;
+}
+function songCard(song, onopen, cls = '') {
+  const on = playing === song.id;
+  return h('div.song' + cls, {},
+    h('button.disc' + (on ? '.on' : ''), { 'data-song': song.id, 'data-name': song.name, 'aria-label': `${on ? '暫停' : '試聽'} ${song.name}`, onclick: () => toggleSong(song) }, songArt(song), h('span', {}, icon(on ? 'pause' : 'play'))),
+    h('button.meta', { onclick: onopen }, h('b', {}, song.name), h('small', {}, song.artist)));
+}
+
+/* ---------- 選歌 ---------- */
+let picked = null; // { song, cover: Promise }，等著跟下一則訊息一起送出
+function attachSong(song) {
+  stopSong();
+  const { cover, ...rest } = song;
+  picked = { song: rest, cover: cover ? Promise.resolve({ id: cover, kept: true }) : song.art ? S.songCover(song).catch(() => null) : Promise.resolve(null) };
+  renderTray(); syncComposer(); dismiss($('#songs'));
+}
+function pickSong() {
+  const box = h('input.find', { type: 'search', placeholder: '歌名或歌手', 'aria-label': '搜尋歌曲', autocomplete: 'off', enterkeyhint: 'search' });
+  const out = h('div.found');
+  const list = songs => songs.map(x => h('div.pickrow', {}, songCard(x, () => attachSong(x)), h('button.pill', { 'aria-label': `選 ${x.name}`, onclick: () => attachSong(x) }, '選')));
+  const recent = [...new Map(S.sorted().filter(m => m.song).reverse().map(m => [m.song.id, m.song])).values()].slice(0, 12);
+  const idle = () => out.replaceChildren(...recent.length ? [h('h2', {}, '最近選過'), ...list(recent)] : [h('p.empty', {}, '今天在聽什麼？')]);
+  let timer, ctl, asked = '';
+  const run = async () => {
+    clearTimeout(timer);
+    const term = box.value.trim();
+    if (term === asked) return;
+    asked = term; ctl?.abort();
+    if (!term) return idle();
+    const mine = ctl = new AbortController();
+    out.classList.add('wait');
+    try {
+      const found = await S.searchSongs(term, mine.signal);
+      if (mine === ctl) out.replaceChildren(...found.length ? list(found) : [h('p.empty', {}, '找不到這首歌，換個關鍵字試試')]);
+    } catch (e) {
+      if (e.name === 'AbortError' || mine !== ctl) return;
+      asked = '';
+      out.replaceChildren(h('p.empty', {}, navigator.onLine ? (e instanceof TypeError ? '連不上歌曲搜尋，請再試一次' : e.message) : '搜尋歌曲需要網路'));
+    } finally { if (mine === ctl) out.classList.remove('wait'); }
+  };
+  box.addEventListener('input', e => { clearTimeout(timer); if (!e.isComposing) timer = setTimeout(run, 450); });
+  box.addEventListener('compositionend', () => { clearTimeout(timer); timer = setTimeout(run, 450); });
+  box.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); run(); box.blur(); } });
+  const dlg = $('#songs');
+  dlg.replaceChildren(h('header', {}, h('h1', {}, '選一首歌'), iconBtn('x', '關閉', () => dismiss(dlg))),
+    h('div.findbar', {}, box), h('div.scroll', {}, out, h('p.fine', {}, '歌曲資料與 30 秒試聽由 Apple 提供。搜尋的字會送到 Apple，日記內容不會。')));
+  idle(); present(dlg); box.focus({ preventScroll: true });
+}
+$('#btn-song').onclick = pickSong;
+$('#songs').addEventListener('close', stopSong);
+
 /* ---------- 聊天 ---------- */
 const PROMPTS = ['今天過得怎麼樣？', '現在在做什麼？', '今天吃了什麼？', '有什麼想記下來的嗎？', '今天遇到了誰？', '剛剛在想什麼？', '今天有什麼小事？'];
 const PAGE = 120;
@@ -176,6 +269,7 @@ function renderChat(toBottom = false) {
     if (m.day !== day) out.push(h('div.sep', {}, dayLabel(day = m.day)));
     out.push(h('div.msg', {}, h('time', {}, clock(m.ts)), h('div.stack', {},
       m.photos.length > 0 && shots(m.photos, p => h('button', { 'aria-label': '看照片', onclick: () => view(p, m.photos.map(x => [x, m])) }, pic(p)), { caps: [190, 120, 94, 70] }),
+      m.song && songCard(m.song, () => msgMenu(m), '.mine'),
       m.text && h('button.bubble', { 'aria-haspopup': 'dialog', onclick: () => msgMenu(m) }, m.text))));
   }
   feed.replaceChildren(...out);
@@ -207,10 +301,12 @@ function strip(photos, make, height) {
 
 function msgMenu(m) {
   sheet(
+    m.song?.url && option('在 Apple Music 開啟', () => window.open(m.song.url, '_blank', 'noopener')),
     option('編輯', () => editMsg(m)),
     m.text && option('設為當天摘句', () => S.saveDay(m.day, { quote: m.text }).then(() => { refresh(); toast('已設為摘句'); }).catch(fail)),
     m.text && option('複製文字', () => navigator.clipboard.writeText(m.text).then(() => toast('已複製'), fail)),
     option('看這天的日記', () => openDay(m.day)),
+    m.song && (m.text || m.photos.length > 0) && option('移除歌曲', () => { const { song, ...rest } = m; S.saveMsg(rest).then(() => { refresh(); toast('已移除歌曲', '復原', () => S.saveMsg(m).then(refresh, fail)); }).catch(fail); }, '.danger'),
     option('刪除', () => removeMsg(m), '.danger'));
 }
 async function removeMsg(m) {
@@ -226,7 +322,7 @@ function editMsg(m) {
   sheet(h('label', {}, '內容', text), h('label', {}, '時間', time),
     h('div.links', {}, h('button.pill.main', { onclick: async () => {
       const t = text.value.trim();
-      if (!t && !m.photos.length) return toast('內容不能是空的');
+      if (!t && !m.photos.length && !m.song) return toast('內容不能是空的');
       let { ts, day } = m;
       if (time.value && time.value !== d.toISOString().slice(0, 16)) { ts = new Date(time.value).getTime(); day = S.dayOfTs(ts); }
       if (ts > Date.now() + 60000) return toast('時間不能在未來');
@@ -239,7 +335,7 @@ let busy = false;
 const DRAFT = 'shiri-draft';
 function syncComposer() {
   grow(input);
-  $('#btn-send').disabled = busy || (!input.value.trim() && !tray.length);
+  $('#btn-send').disabled = busy || (!input.value.trim() && !tray.length && !picked);
 }
 input.oninput = () => { localStorage.setItem(DRAFT, input.value); syncComposer(); };
 input.onkeydown = e => {
@@ -250,12 +346,18 @@ input.onkeydown = e => {
 };
 $('#composer').onsubmit = async e => {
   e.preventDefault();
-  const text = input.value.trim(), photos = tray;
-  if (busy || (!text && !photos.length)) return;
+  const text = input.value.trim(), photos = tray, choice = picked;
+  if (busy || (!text && !photos.length && !choice)) return;
   busy = true; syncComposer();
   const ts = backfill ? S.tsOnDay(backfill) : Date.now();
   try {
-    await S.saveMsg({ id: S.uid(), ts, day: backfill || S.dayOfTs(ts), text, photos: photos.map(p => p.id), created: Date.now() }, photos);
+    // 封面存進手機，離線和備份都看得到；太慢就先用網路上的圖
+    const cover = choice && await Promise.race([choice.cover, new Promise(r => setTimeout(r, 5000, null))]);
+    await S.saveMsg({
+      id: S.uid(), ts, day: backfill || S.dayOfTs(ts), text, photos: photos.map(p => p.id),
+      ...(choice && { song: { ...choice.song, cover: cover?.id || null } }), created: Date.now(),
+    }, cover && !cover.kept ? [...photos, cover] : photos);
+    if (picked === choice) picked = null;
     if (input.value.trim() === text) { input.value = ''; localStorage.removeItem(DRAFT); }
     tray = tray.filter(p => !photos.includes(p)); renderTray();
     const back = backfill;
@@ -280,12 +382,13 @@ $('#file').onchange = async e => {
 let trayUrls = [];
 function renderTray() {
   trayUrls.forEach(URL.revokeObjectURL); trayUrls = [];
-  $('#tray').hidden = !tray.length;
+  $('#tray').hidden = !tray.length && !picked;
   $('#tray').replaceChildren(...tray.map(p => {
     const src = URL.createObjectURL(new Blob([p.thumb], { type: p.type })); trayUrls.push(src);
     return h('div', {}, h('img', { src, alt: '待送出的照片' }),
       h('button.icon.small', { 'aria-label': '移除照片', onclick: () => { tray = tray.filter(x => x !== p); renderTray(); syncComposer(); } }, icon('x')));
-  }));
+  }), ...picked ? [h('div.chip', {}, songArt(picked.song), h('p', {}, h('b', {}, picked.song.name), h('small', {}, picked.song.artist)),
+    h('button.icon.small', { 'aria-label': '移除歌曲', onclick: () => { picked = null; renderTray(); syncComposer(); } }, icon('x')))] : []);
 }
 function setBackfill(day) {
   backfill = day && day !== S.today() ? day : null;
@@ -299,9 +402,20 @@ function writeFor(day) { document.querySelectorAll('dialog[open]').forEach(d => 
 const CAL = 'shiri-calendar';
 let anchor, pinned = !!localStorage.getItem(CAL), expanded = localStorage.getItem(CAL) === 'open';
 const monthOf = k => k.slice(0, 7);
+let mode = 'diary'; // 或 'music'
+[...$('#dock').children].forEach((b, i, all) => b.addEventListener('click', () => {
+  const next = ['diary', 'music'][i];
+  if (mode === next) return;
+  mode = next;
+  $('#dock').style.setProperty('--i', i);
+  all.forEach(x => x.setAttribute('aria-checked', x === b));
+  renderLog('auto');
+  for (const el of [$('.weeks'), $('#cards')]) anim(el, { opacity: 0 }, 260);
+}));
 
 function renderLog(scroll = false, hop = false) {
-  const all = S.entries(), t = S.today();
+  const music = mode === 'music', t = S.today();
+  const all = music ? new Map([...S.entries()].filter(([, e]) => e.songs.length)) : S.entries();
   anchor ??= t;
   const d = S.dateOf(anchor), first = monthOf(anchor) + '-01';
   const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(), lead = (S.dateOf(first).getDay() + 6) % 7;
@@ -313,8 +427,8 @@ function renderLog(scroll = false, hop = false) {
     if (n < 1 || n > last) return h('span.cell');
     const k = S.addDays(first, n - 1), e = all.get(k);
     const cls = ['cell', e && 'has', n === 1 && 'first', k === t && 'today', k === anchor && 'sel', k === anchor && hop && 'hop'].filter(Boolean).join('.');
-    return h('button.' + cls, { disabled: k > t, 'aria-label': `${dayLabel(k)}${e ? '，有日記' : ''}`, 'aria-pressed': String(k === anchor), onclick: () => { anchor = k; renderLog('smooth', true); } },
-      e?.cover && pic(e.cover), h('span', {}, n === 1 ? `${d.getMonth() + 1}月` : String(n)));
+    return h('button.' + cls, { disabled: k > t, 'aria-label': `${dayLabel(k)}${e ? (music ? '，有歌曲' : '，有日記') : ''}`, 'aria-pressed': String(k === anchor), onclick: () => { anchor = k; renderLog('smooth', true); } },
+      e && (music ? songArt(e.songs.at(-1)) : e.cover && pic(e.cover)), h('span', {}, n === 1 ? `${d.getMonth() + 1}月` : String(n)));
   }));
   const toggle = h('button', { 'aria-label': `${d.getFullYear()}年${d.getMonth() + 1}月，展開或收合月曆`, onclick: () => cal.toggle() },
     h('b', {}, `${d.getMonth() + 1}月`), String(d.getFullYear()), icon('down'));
@@ -326,7 +440,9 @@ function renderLog(scroll = false, hop = false) {
 
   $('#calendar').replaceChildren(
     h('div.month', {}, h('h1', {}, toggle),
-      h('span', {}, month.length ? `${d.getMonth() + 1}月 日記 ${month.length} 篇` : `${d.getMonth() + 1}月 沒有日記`),
+      h('span', {}, `${d.getMonth() + 1}月 ` + (music
+        ? (month.length ? `${month.reduce((n, e) => n + e.songs.length, 0)} 首歌` : '還沒有歌')
+        : (month.length ? `日記 ${month.length} 篇` : '沒有日記'))),
       iconBtn('left', '上個月', () => moveMonth(-1)),
       iconBtn('right', '下個月', () => moveMonth(1), { disabled: monthOf(anchor) >= monthOf(t) })),
     h('div.grid.names', {}, [...'一二三四五六日'].map(w => h('span', {}, '週' + w))),
@@ -335,7 +451,7 @@ function renderLog(scroll = false, hop = false) {
   cal.measure(rows, Math.min(Math.max(row - 1, 0), rows - 2));
 
   // 今天和選取的日子就算沒有內容，也留一列可以直接寫
-  const have = new Set(month.map(e => e.day)), list = month.map(e => [e.day, card(e)]);
+  const have = new Set(month.map(e => e.day)), list = month.map(e => [e.day, music ? musicCard(e) : card(e)]);
   for (const k of new Set([t, anchor])) if (!have.has(k) && monthOf(k) === monthOf(anchor)) list.push([k, blank(k)]);
   list.sort((a, b) => a[0] < b[0] ? -1 : 1);
   // 重畫後保留每一天照片列滑到的位置
@@ -429,18 +545,30 @@ const dateMark = k => { const d = S.dateOf(k); return h('span.d', {}, h('b', {},
 
 function card(e) {
   const n = e.photos.length;
-  // 沒取標題時，用第一行當標題
-  const lines = e.body.replace(/\n{2,}/g, '\n').split('\n');
-  const title = e.title || lines.shift() || e.quote || `${e.photos.length} 張照片`;
-  const body = lines.join('\n').trim(), quote = e.quote !== title && e.quote;
+  // 文字全部顯示。沒取標題時，第一行夠短就當標題；太長就當一般內文
+  const lines = e.body.replace(/\n{2,}/g, '\n').trim().split('\n');
+  let title = e.title || (lines[0].length <= 24 ? lines.shift() : '');
+  let body = lines.join('\n').trim(), quote = e.quote, plain = false;
+  if (!title && quote) { title = quote; }
+  if (!title && body) { title = body; body = ''; plain = true; }
+  if (!title) title = n ? `${n} 張照片` : '這天的歌';
+  if (quote === title) quote = '';
   const words = (quote || body) && h('div.words', {}, quote && h('p.quote', {}, quote), body && h('p.body', {}, body));
+  const beside = n === 1 && words && quote.length + body.length <= 80 && body.split('\n').length <= 5; // 字多時照片移到下面
   const photo = p => h('button', { 'aria-label': '看照片', onclick: () => view(p, photosOf(e)) }, pic(p));
   // 文字和照片分成不同按鈕：點文字開日記，點照片看大圖，照片列才能順順地橫滑
   const open = (cls, ...kids) => h('button.open' + cls, { onclick: () => openDay(e.day) }, ...kids);
   return h('div.card', { id: 'c' + e.day },
-    open('', h('header', {}, dateMark(e.day), h('h2', {}, title), icon('down')), !(n === 1 && words) && words),
-    n === 1 && words ? h('div.side', {}, sideShot(e.photos[0], photo), open('.words', ...words.childNodes))
-      : n > 0 && strip(e.photos, photo, n === 1 ? 130 : 150));
+    open('', h('header', {}, dateMark(e.day), h('h2' + (plain ? '.plain' : ''), {}, title), icon('right')), !beside && words),
+    beside ? h('div.side', {}, sideShot(e.photos[0], photo), open('.words', ...words.childNodes))
+      : n > 0 && strip(e.photos, photo, n === 1 ? 130 : 150),
+    songList(e));
+}
+const songList = e => e.songs.length > 0 && h('div.songs', {}, e.list.filter(m => m.song).map(m => songCard(m.song, () => msgMenu(m))));
+function musicCard(e) {
+  const [first, ...rest] = e.list.filter(m => m.song);
+  return h('div.card.music', { id: 'c' + e.day }, h('header', {}, dateMark(e.day), songCard(first.song, () => msgMenu(first))),
+    rest.length > 0 && h('div.songs', {}, rest.map(m => songCard(m.song, () => msgMenu(m)))));
 }
 const photosOf = e => e.photos.map(p => [p, e.list.find(m => m.photos.includes(p))]);
 function sideShot(p, make) {
@@ -450,6 +578,10 @@ function sideShot(p, make) {
 }
 function blank(k) {
   const now = k === S.today();
+  if (mode === 'music') return h('div.card.blank', { id: 'c' + k },
+    h('header', {}, dateMark(k), h('h2', {}, now ? '今天還沒有歌' : '這天沒有歌')),
+    h('div.words', {}, h('p.body', {}, '選一首，讓這天有自己的聲音'),
+      h('div.acts', {}, h('button.go', { onclick: () => { writeFor(k); pickSong(); } }, h('span', {}, icon('note')), '選一首歌'))));
   return h('div.card.blank', { id: 'c' + k },
     h('header', {}, dateMark(k), h('h2', {}, now ? '今天還沒有紀錄' : '這天沒有紀錄')),
     h('div.words', {}, h('p.body', {}, now ? '傳一則訊息，就會排進這裡' : '想起什麼，隨時可以補上'),
@@ -502,6 +634,7 @@ function renderDay() {
       e.fresh.length > 0 && h('div.note', {}, `之後又傳了 ${e.fresh.length} 則訊息`, h('span', {}, h('button', { onclick: () => merge(true) }, '加進內文'), '　', h('button', { onclick: () => merge(false) }, '略過'))),
       e.all.length > 0 && h('div.album', {}, strip(e.all, p => h('button' + (e.hidden.has(p) ? '.off' : ''), { 'aria-label': '看照片', onclick: () => view(p, e.all.map(x => [x, e.list.find(m => m.photos.includes(x))])) },
         pic(p), e.hidden.has(p) ? h('span', {}, '已隱藏') : p === e.cover && h('span', {}, '封面')), 210)),
+      songList(e),
       h('div.links', {}, reset)));
   if (dlg.open) { grow(title); grow(body); dlg.scrollTop = top; }
 }
@@ -549,7 +682,7 @@ $('#viewer').addEventListener('keydown', e => { if (e.key === 'ArrowRight') flip
 $('#viewer').addEventListener('close', () => { S.releaseFull(viewing); viewing = null; });
 async function removePhoto(id, m) {
   const photos = m.photos.filter(p => p !== id);
-  if (!photos.length && !m.text) return removeMsg(m);
+  if (!photos.length && !m.text && !m.song) return removeMsg(m);
   try { await S.saveMsg({ ...m, photos }); refresh(); toast('已刪除照片', '復原', () => S.saveMsg(m).then(refresh, fail)); } catch (e) { fail(e); }
 }
 
@@ -563,7 +696,7 @@ $('#btn-search').onclick = () => {
     if (!words.length) return out.replaceChildren();
     const hits = [];
     for (const e of all) {
-      const texts = [e.title, e.quote, e.body, ...e.list.map(m => m.text)].filter(Boolean);
+      const texts = [e.title, e.quote, e.body, ...e.list.map(m => m.text), ...e.songs.map(x => `${x.name}　${x.artist}`)].filter(Boolean);
       const joined = texts.join('\n').toLowerCase();
       if (words.every(w => joined.includes(w))) hits.push([e, texts.find(t => t.toLowerCase().includes(words[0]))]);
     }

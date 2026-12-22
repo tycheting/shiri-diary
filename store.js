@@ -1,6 +1,7 @@
 // 資料層：IndexedDB。文字全部載入記憶體，照片需要時才讀。
 //
-// msgs   { id, ts, day, text, photos:[photoId], created, upd }
+// msgs   { id, ts, day, text, photos:[photoId], song?, created, upd }
+//        song { id, name, artist, album, art, preview, url, cover:photoId|null }
 // days   { day, title, quote, body, bodyAt, cover, hidden:[photoId], upd }
 //        body 為 null 代表自動由訊息整理；bodyAt 是使用者改寫內文的時間
 // photos { id, type, w, h, full:ArrayBuffer, thumb:ArrayBuffer }
@@ -13,6 +14,9 @@ let db;
 
 export const msgs = new Map();
 export const days = new Map();
+
+/** 訊息用到的所有圖檔，包含歌曲封面。 */
+const filesOf = m => m.song?.cover ? [...m.photos, m.song.cover] : m.photos;
 
 export const uid = () =>
   Date.now().toString(36) + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -65,7 +69,7 @@ export async function init() {
   // 清掉沒有訊息引用的照片（刪除訊息後留下的）；同一個交易內完成
   await write(s => {
     s('msgs').getAll().onsuccess = e => {
-      const used = new Set(e.target.result.flatMap(m => m.photos));
+      const used = new Set(e.target.result.flatMap(filesOf));
       s('photos').getAllKeys().onsuccess = k => {
         for (const id of k.target.result) if (!used.has(id)) s('photos').delete(id);
       };
@@ -127,6 +131,7 @@ export function entryOf(key, list = sorted().filter(m => m.day === key)) {
     body: custom ? d.body : autoBody(list),
     fresh: custom ? list.filter(m => m.text && m.created > d.bodyAt) : [],
     all, hidden, cover,
+    songs: list.filter(m => m.song).map(m => m.song),
     photos: cover ? [cover, ...shown.filter(p => p !== cover)] : [],
   };
 }
@@ -185,6 +190,22 @@ export async function makePhoto(file) {
   } finally { URL.revokeObjectURL(src); }
 }
 
+/* ---------- 歌曲（Apple 的公開搜尋） ---------- */
+const songFrom = r => songOf({ id: r.trackId, name: r.trackName, artist: r.artistName, album: r.collectionName, art: (r.artworkUrl100 || '').replace('100x100bb', '400x400bb'), preview: r.previewUrl, url: r.trackViewUrl });
+async function itunes(path, signal) {
+  const r = await fetch(`https://itunes.apple.com/${path}&country=TW`, { signal, referrerPolicy: 'no-referrer' });
+  if (!r.ok) throw new Error(r.status === 403 || r.status === 429 ? '搜尋太頻繁，請稍等一下' : '歌曲搜尋暫時不能用');
+  return (await r.json()).results.map(songFrom).filter(Boolean);
+}
+// 不能加 media=music：在 iPhone 上 Apple 會把它轉去開 app，網頁就拿不到結果
+export const searchSongs = (term, signal) => itunes(`search?entity=song&limit=30&term=${encodeURIComponent(term)}`, signal);
+export const lookupSong = async id => (await itunes(`lookup?id=${encodeURIComponent(id)}`))[0];
+export async function songCover(song) {
+  const r = await fetch(song.art, { referrerPolicy: 'no-referrer' });
+  if (!r.ok) throw new Error('封面下載失敗');
+  return makePhoto(await r.blob());
+}
+
 /* ---------- 備份（標準 ZIP，不壓縮，電腦上可直接解開看） ---------- */
 const CRC = new Uint32Array(256).map((_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n; });
 function crc32(u8) { let c = ~0; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 255] ^ (c >>> 8); return ~c >>> 0; }
@@ -219,7 +240,7 @@ class Zip {
 
 export async function exportBackup(onProgress = () => {}) {
   const zip = new Zip();
-  const used = [...new Set([...msgs.values()].flatMap(m => m.photos))];
+  const used = [...new Set([...msgs.values()].flatMap(filesOf))];
   const meta = [];
   for (let i = 0; i < used.length; i++) {
     const p = await req(read('photos').get(used[i]));
@@ -231,7 +252,7 @@ export async function exportBackup(onProgress = () => {}) {
     onProgress(i + 1, used.length);
   }
   const text = [...entries().values()].sort((a, b) => a.day < b.day ? -1 : 1)
-    .map(e => [`# ${e.day}${e.title ? ' ' + e.title : ''}`, e.quote && `> ${e.quote}`, e.body, ...e.photos.map(p => `![](photos/${p}.jpg)`)].filter(Boolean).join('\n\n')).join('\n\n---\n\n');
+    .map(e => [`# ${e.day}${e.title ? ' ' + e.title : ''}`, e.quote && `> ${e.quote}`, e.body, ...e.songs.map(x => `♪ ${x.name}　${x.artist}`), ...e.photos.map(p => `![](photos/${p}.jpg)`)].filter(Boolean).join('\n\n')).join('\n\n---\n\n');
   zip.add('日記.md', text);
   zip.add('data.json', JSON.stringify({ app: 'shiri', version: 1, exported: Date.now(), msgs: [...msgs.values()], days: [...days.values()], photos: meta }));
   return new File([zip.finish()], `拾日備份-${keyOf(new Date())}.zip`, { type: 'application/zip' });
@@ -270,6 +291,10 @@ const str = x => typeof x === 'string' ? x : '';
 const num = x => Number.isFinite(x) ? x : 0;
 const ids = x => Array.isArray(x) ? x.filter(isId) : [];
 
+// 網址只接受 Apple 的，避免動過手腳的備份檔塞進別的連結
+const appleUrl = x => typeof x === 'string' && /^https:\/\/([\w-]+\.)*(apple\.com|mzstatic\.com)\//.test(x) ? x : '';
+const songOf = x => x && isId(String(x.id)) && str(x.name) ? { id: String(x.id), name: x.name, artist: str(x.artist), album: str(x.album), art: appleUrl(x.art), preview: appleUrl(x.preview), url: appleUrl(x.url), cover: isId(x.cover) ? x.cover : null } : null;
+
 /** 合併匯入：不會刪除現有內容；同一筆資料保留較新的版本。 */
 export async function importBackup(file, onProgress = () => {}) {
   const get = await readZip(file);
@@ -279,12 +304,12 @@ export async function importBackup(file, onProgress = () => {}) {
   if (data.app !== 'shiri' || data.version !== 1) throw new Error('不支援這個備份檔的版本');
 
   const newMsgs = (data.msgs || []).filter(m => isId(m.id) && isDay(m.day) && Number.isFinite(m.ts) && !(msgs.get(m.id)?.upd >= m.upd))
-    .map(m => ({ id: m.id, ts: m.ts, day: m.day, text: str(m.text), photos: ids(m.photos), created: num(m.created) || m.ts, upd: num(m.upd) }));
+    .map(m => ({ id: m.id, ts: m.ts, day: m.day, text: str(m.text), photos: ids(m.photos), ...(songOf(m.song) && { song: songOf(m.song) }), created: num(m.created) || m.ts, upd: num(m.upd) }));
   const newDays = (data.days || []).filter(d => isDay(d.day) && !(days.get(d.day)?.upd >= d.upd))
     .map(d => ({ day: d.day, title: str(d.title), quote: str(d.quote), body: typeof d.body === 'string' ? d.body : null, bodyAt: num(d.bodyAt), cover: isId(d.cover) ? d.cover : null, hidden: ids(d.hidden), upd: num(d.upd) }));
 
   const have = new Set(await req(read('photos').getAllKeys()));
-  const need = new Set(newMsgs.flatMap(m => m.photos));
+  const need = new Set(newMsgs.flatMap(filesOf));
   const todo = (data.photos || []).filter(p => isId(p.id) && need.has(p.id) && !have.has(p.id));
   // 照片先寫入，訊息最後寫：中途失敗時不會留下缺照片的訊息
   for (let i = 0; i < todo.length; i++) {
