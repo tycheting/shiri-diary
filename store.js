@@ -1,0 +1,286 @@
+// 資料層：IndexedDB。文字全部載入記憶體，照片需要時才讀。
+//
+// msgs   { id, ts, day, text, photos:[photoId], created, upd }
+// days   { day, title, quote, body, bodyAt, cover, hidden:[photoId], upd }
+//        body 為 null 代表自動由訊息整理；bodyAt 是使用者改寫內文的時間
+// photos { id, type, w, h, full:ArrayBuffer, thumb:ArrayBuffer }
+
+export const DAY_START_HOUR = 4; // 凌晨 4 點換日
+
+const DB_NAME = 'shiri-diary';
+const STORES = ['msgs', 'days', 'photos'];
+let db;
+
+export const msgs = new Map();
+export const days = new Map();
+
+export const uid = () =>
+  Date.now().toString(36) + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, '0')).join('');
+
+/* ---------- 日期 ---------- */
+const pad = n => String(n).padStart(2, '0');
+export const keyOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export const dateOf = key => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d, 12); };
+export function dayOfTs(ts) {
+  const d = new Date(ts);
+  if (d.getHours() < DAY_START_HOUR) d.setDate(d.getDate() - 1);
+  return keyOf(d);
+}
+export const today = () => dayOfTs(Date.now());
+export function addDays(key, n) { const d = dateOf(key); d.setDate(d.getDate() + n); return keyOf(d); }
+/** 把「現在的時刻」放到指定的日子上，凌晨時段屬於前一天。 */
+export function tsOnDay(key, now = new Date()) {
+  const d = dateOf(key);
+  if (now.getHours() < DAY_START_HOUR) d.setDate(d.getDate() + 1);
+  d.setHours(now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
+  return d.getTime();
+}
+
+/* ---------- IndexedDB ---------- */
+function open() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(DB_NAME, 1);
+    r.onupgradeneeded = () => {
+      r.result.createObjectStore('msgs', { keyPath: 'id' });
+      r.result.createObjectStore('days', { keyPath: 'day' });
+      r.result.createObjectStore('photos', { keyPath: 'id' });
+    };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+function write(fn) {
+  return new Promise((res, rej) => {
+    const t = db.transaction(STORES, 'readwrite');
+    t.oncomplete = () => res();
+    t.onabort = t.onerror = () => rej(t.error || new Error('寫入失敗'));
+    fn(n => t.objectStore(n));
+  });
+}
+const read = store => db.transaction(store).objectStore(store);
+
+export async function init() {
+  db = await open();
+  // 清掉沒有訊息引用的照片（刪除訊息後留下的）；同一個交易內完成
+  await write(s => {
+    s('msgs').getAll().onsuccess = e => {
+      const used = new Set(e.target.result.flatMap(m => m.photos));
+      s('photos').getAllKeys().onsuccess = k => {
+        for (const id of k.target.result) if (!used.has(id)) s('photos').delete(id);
+      };
+    };
+  });
+  await reload();
+}
+async function reload() {
+  msgs.clear(); days.clear();
+  for (const m of await req(read('msgs').getAll())) msgs.set(m.id, m);
+  for (const d of await req(read('days').getAll())) days.set(d.day, d);
+}
+
+export async function saveMsg(m, newPhotos = []) {
+  m.upd = Date.now();
+  await write(s => {
+    for (const p of newPhotos) s('photos').put(p);
+    s('msgs').put(m);
+  });
+  msgs.set(m.id, m);
+}
+export async function deleteMsg(id) {
+  await write(s => s('msgs').delete(id));
+  msgs.delete(id);
+}
+export async function saveDay(day, patch) {
+  const cur = days.get(day) || { day, title: '', quote: '', body: null, bodyAt: 0, cover: null, hidden: [] };
+  const next = { ...cur, ...patch, upd: Date.now() };
+  days.set(day, next); // 先更新記憶體，連續輸入時後一次存檔才不會蓋掉前一次
+  await write(s => s('days').put(next));
+}
+
+/* ---------- 查詢 ---------- */
+export const sorted = () => [...msgs.values()].sort((a, b) => a.ts - b.ts || a.created - b.created);
+
+/** 所有日記，依日期分組。 */
+export function entries() {
+  const map = new Map();
+  for (const m of sorted()) {
+    if (!map.has(m.day)) map.set(m.day, []);
+    map.get(m.day).push(m);
+  }
+  // 訊息刪光了，但有手寫內容的日子仍要保留
+  for (const [k, d] of days) if (!map.has(k) && (d.title || d.quote || d.body)) map.set(k, []);
+  return new Map([...map].map(([k, list]) => [k, entryOf(k, list)]));
+}
+export const autoBody = list => list.map(m => m.text).filter(Boolean).join('\n\n');
+export function entryOf(key, list = sorted().filter(m => m.day === key)) {
+  const d = days.get(key) || {};
+  const all = list.flatMap(m => m.photos);
+  const hidden = new Set(d.hidden || []);
+  const shown = all.filter(p => !hidden.has(p));
+  const cover = shown.includes(d.cover) ? d.cover : shown[0] || null;
+  const custom = typeof d.body === 'string';
+  return {
+    day: key, list, title: d.title || '', quote: d.quote || '', custom,
+    body: custom ? d.body : autoBody(list),
+    fresh: custom ? list.filter(m => m.text && m.created > d.bodyAt) : [],
+    all, hidden, cover,
+    photos: cover ? [cover, ...shown.filter(p => p !== cover)] : [],
+  };
+}
+
+/* ---------- 照片 ---------- */
+const urls = new Map();
+export function photoUrl(id, kind = 'thumb') {
+  const k = kind + id;
+  if (!urls.has(k)) urls.set(k, req(read('photos').get(id)).then(p => {
+    if (!p) throw new Error('找不到照片');
+    return URL.createObjectURL(new Blob([p[kind]], { type: p.type }));
+  }));
+  return urls.get(k);
+}
+export function releaseFull(id) {
+  const u = urls.get('full' + id);
+  if (u) { urls.delete('full' + id); u.then(x => setTimeout(() => URL.revokeObjectURL(x), 1000), () => {}); }
+}
+export async function makePhoto(file) {
+  const src = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = src;
+    await img.decode();
+    const shrink = async (max, q) => {
+      const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.naturalWidth * k));
+      c.height = Math.max(1, Math.round(img.naturalHeight * k));
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', q));
+      if (!blob) throw new Error('照片轉換失敗');
+      return { buf: await blob.arrayBuffer(), w: c.width, h: c.height };
+    };
+    const full = await shrink(1800, 0.85);
+    const thumb = await shrink(640, 0.8);
+    return { id: uid(), type: 'image/jpeg', w: full.w, h: full.h, full: full.buf, thumb: thumb.buf };
+  } finally { URL.revokeObjectURL(src); }
+}
+
+/* ---------- 備份（標準 ZIP，不壓縮，電腦上可直接解開看） ---------- */
+const CRC = new Uint32Array(256).map((_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n; });
+function crc32(u8) { let c = ~0; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 255] ^ (c >>> 8); return ~c >>> 0; }
+
+class Zip {
+  parts = []; dir = []; pos = 0;
+  add(name, data) {
+    const u8 = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data);
+    const nm = new TextEncoder().encode(name), crc = crc32(u8);
+    const head = (sig, central) => {
+      const v = new DataView(new ArrayBuffer(central ? 46 : 30));
+      let o = 0; const w2 = x => { v.setUint16(o, x, true); o += 2; }, w4 = x => { v.setUint32(o, x, true); o += 4; };
+      w4(sig); if (central) w2(20);
+      w2(20); w2(0x0800); w2(0); w2(0); w2(0x21); w4(crc); w4(u8.length); w4(u8.length); w2(nm.length); w2(0);
+      if (central) { w2(0); w2(0); w2(0); w4(0); w4(this.pos); }
+      return v.buffer;
+    };
+    this.dir.push(head(0x02014b50, true), nm);
+    const local = head(0x04034b50, false);
+    // 包成 Blob 讓瀏覽器可以放到磁碟，不必全部佔用記憶體
+    this.parts.push(new Blob([local, nm, u8]));
+    this.pos += 30 + nm.length + u8.length;
+  }
+  finish() {
+    const dir = new Blob(this.dir), v = new DataView(new ArrayBuffer(22)), n = this.dir.length / 2;
+    if (n > 65535 || this.pos + dir.size > 0xffffffff) throw new Error('資料超過備份檔上限');
+    v.setUint32(0, 0x06054b50, true); v.setUint16(8, n, true); v.setUint16(10, n, true);
+    v.setUint32(12, dir.size, true); v.setUint32(16, this.pos, true);
+    return new Blob([...this.parts, dir, v.buffer], { type: 'application/zip' });
+  }
+}
+
+export async function exportBackup(onProgress = () => {}) {
+  const zip = new Zip();
+  const used = [...new Set([...msgs.values()].flatMap(m => m.photos))];
+  const meta = [];
+  for (let i = 0; i < used.length; i++) {
+    const p = await req(read('photos').get(used[i]));
+    if (p) {
+      meta.push({ id: p.id, type: p.type, w: p.w, h: p.h });
+      zip.add(`photos/${p.id}.jpg`, p.full);
+      zip.add(`thumbs/${p.id}.jpg`, p.thumb);
+    }
+    onProgress(i + 1, used.length);
+  }
+  const text = [...entries().values()].sort((a, b) => a.day < b.day ? -1 : 1)
+    .map(e => [`# ${e.day}${e.title ? ' ' + e.title : ''}`, e.quote && `> ${e.quote}`, e.body, ...e.photos.map(p => `![](photos/${p}.jpg)`)].filter(Boolean).join('\n\n')).join('\n\n---\n\n');
+  zip.add('日記.md', text);
+  zip.add('data.json', JSON.stringify({ app: 'shiri', version: 1, exported: Date.now(), msgs: [...msgs.values()], days: [...days.values()], photos: meta }));
+  return new File([zip.finish()], `拾日備份-${keyOf(new Date())}.zip`, { type: 'application/zip' });
+}
+
+async function readZip(file) {
+  const buf = async (a, b) => new DataView(await file.slice(a, b).arrayBuffer());
+  const tailAt = Math.max(0, file.size - 65557), tail = await buf(tailAt, file.size);
+  let e = tail.byteLength - 22;
+  while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('這不是備份檔');
+  const n = tail.getUint16(e + 10, true), size = tail.getUint32(e + 12, true), at = tail.getUint32(e + 16, true);
+  const dir = await buf(at, at + size), files = new Map();
+  for (let i = 0, o = 0; i < n; i++) {
+    const nl = dir.getUint16(o + 28, true);
+    const name = new TextDecoder().decode(new Uint8Array(dir.buffer, o + 46, nl));
+    files.set(name, { method: dir.getUint16(o + 10, true), crc: dir.getUint32(o + 16, true), size: dir.getUint32(o + 20, true), at: dir.getUint32(o + 42, true) });
+    o += 46 + nl + dir.getUint16(o + 30, true) + dir.getUint16(o + 32, true);
+  }
+  return async name => {
+    const f = files.get(name);
+    if (!f) return null;
+    const h = await buf(f.at, f.at + 30), start = f.at + 30 + h.getUint16(26, true) + h.getUint16(28, true);
+    let blob = file.slice(start, start + f.size);
+    // 使用者若解開後重新壓縮，內容會是 deflate
+    if (f.method === 8) blob = await new Response(blob.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+    const out = await blob.arrayBuffer();
+    if (crc32(new Uint8Array(out)) !== f.crc) throw new Error('備份檔已損壞');
+    return out;
+  };
+}
+
+const isDay = x => typeof x === 'string' && /^\d{4}-\d\d-\d\d$/.test(x);
+const isId = x => typeof x === 'string' && /^[\w-]{1,64}$/.test(x);
+const str = x => typeof x === 'string' ? x : '';
+const num = x => Number.isFinite(x) ? x : 0;
+const ids = x => Array.isArray(x) ? x.filter(isId) : [];
+
+/** 合併匯入：不會刪除現有內容；同一筆資料保留較新的版本。 */
+export async function importBackup(file, onProgress = () => {}) {
+  const get = await readZip(file);
+  const raw = await get('data.json');
+  if (!raw) throw new Error('這不是拾日的備份檔');
+  const data = JSON.parse(new TextDecoder().decode(raw));
+  if (data.app !== 'shiri' || data.version !== 1) throw new Error('不支援這個備份檔的版本');
+
+  const newMsgs = (data.msgs || []).filter(m => isId(m.id) && isDay(m.day) && Number.isFinite(m.ts) && !(msgs.get(m.id)?.upd >= m.upd))
+    .map(m => ({ id: m.id, ts: m.ts, day: m.day, text: str(m.text), photos: ids(m.photos), created: num(m.created) || m.ts, upd: num(m.upd) }));
+  const newDays = (data.days || []).filter(d => isDay(d.day) && !(days.get(d.day)?.upd >= d.upd))
+    .map(d => ({ day: d.day, title: str(d.title), quote: str(d.quote), body: typeof d.body === 'string' ? d.body : null, bodyAt: num(d.bodyAt), cover: isId(d.cover) ? d.cover : null, hidden: ids(d.hidden), upd: num(d.upd) }));
+
+  const have = new Set(await req(read('photos').getAllKeys()));
+  const need = new Set(newMsgs.flatMap(m => m.photos));
+  const todo = (data.photos || []).filter(p => isId(p.id) && need.has(p.id) && !have.has(p.id));
+  // 照片先寫入，訊息最後寫：中途失敗時不會留下缺照片的訊息
+  for (let i = 0; i < todo.length; i++) {
+    const { id, w, h } = todo[i];
+    const full = await get(`photos/${id}.jpg`);
+    if (!full) throw new Error('備份檔缺少照片');
+    const thumb = await get(`thumbs/${id}.jpg`) || full;
+    await write(s => s('photos').put({ id, type: 'image/jpeg', w: num(w), h: num(h), full, thumb }));
+    onProgress(i + 1, todo.length);
+  }
+  await write(s => {
+    for (const m of newMsgs) s('msgs').put(m);
+    for (const d of newDays) s('days').put(d);
+  });
+  await reload();
+  return { msgs: newMsgs.length, photos: todo.length };
+}
