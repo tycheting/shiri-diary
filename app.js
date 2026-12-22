@@ -358,16 +358,6 @@ function editMsg(m) {
 const input = $('#text');
 let busy = false;
 const DRAFT = 'shiri-draft';
-/* 試驗：iOS 鍵盤上方的 ∧ ∨ ✓ 沒有正式方法可關。先宣告不需要鍵盤，聚焦後再改回來，有些版本會因此不顯示那一條。
-   WebKit 原始碼看不出這招有效；沒用或鍵盤出不來時，可在設定關掉。 */
-let barTimer;
-function armBar() {
-  clearTimeout(barTimer);
-  prefs.get('bar') === 'hide' ? input.inputMode = 'none' : input.removeAttribute('inputmode');
-}
-input.addEventListener('focus', () => { clearTimeout(barTimer); if (prefs.get('bar') === 'hide') barTimer = setTimeout(() => { input.inputMode = 'text'; }, 100); });
-input.addEventListener('blur', armBar);
-armBar();
 function syncComposer() {
   grow(input);
   $('#btn-send').disabled = busy || (!input.value.trim() && !tray.length && !picked);
@@ -490,7 +480,7 @@ function renderLog(scroll = false, hop = false) {
   for (const k of new Set([t, anchor])) if (!have.has(k) && monthOf(k) === monthOf(anchor)) list.push([k, blank(k)]);
   list.sort((a, b) => a[0] < b[0] ? -1 : 1);
   // 重畫後保留每一天照片列滑到的位置
-  const slid = [...document.querySelectorAll('#cards .strip')].map(s => [s.parentNode.id, s.scrollLeft]).filter(s => s[1]);
+  const slid = [...document.querySelectorAll('#cards .strip')].map(s => [s.closest('[id]').id, s.scrollLeft]).filter(s => s[1]);
   $('#cards').replaceChildren(...list.map(r => r[1]));
   for (const [id, x] of slid) { const s = document.getElementById(id)?.querySelector('.strip'); if (s) s.scrollLeft = x; }
   if (scroll) document.getElementById('c' + anchor)?.scrollIntoView({ block: 'start', behavior: calm.matches ? 'auto' : scroll });
@@ -578,26 +568,54 @@ const cal = {
 addEventListener('resize', () => { if (tab === 'log' && cal.box) cal.measure(cal.rows, cal.off); });
 const dateMark = k => { const d = S.dateOf(k); return h('span.d', {}, h('b', {}, String(d.getDate())), `週${WEEK[d.getDay()]}`); };
 
+/* 一天從凌晨 4 點開始，所以「凌晨」排在最後 */
+const period = ts => { const x = new Date(ts).getHours(); return x < 4 ? '凌晨' : x < 11 ? '早上' : x < 13 ? '中午' : x < 18 ? '下午' : '晚上'; };
+const hhmm = ts => { const d = new Date(ts); return [d.getHours(), d.getMinutes()].map(n => String(n).padStart(2, '0')).join(':'); };
+/** 補寫的訊息存的是「補寫當下的鐘點」，不是事情發生的時間；使用者改過時間後就不算 */
+const lateNote = m => { const gap = m.created - m.ts; return gap > 43200000 && gap % 86400000 < 60000; };
+/**
+ * 把一天的訊息分段，回傳 [標籤, 訊息[]]。相隔不到 10 分鐘的訊息算同一次；
+ * 同一個時段寫了 3 次以上，整天就改用「時:分」。
+ */
+function parts(list) {
+  const runs = [], late = list.filter(lateNote);
+  for (const m of list) {
+    if (late.includes(m)) continue;
+    const run = runs.at(-1);
+    if (run && m.ts - run.at(-1).ts < 600000 && period(m.ts) === period(run[0].ts)) run.push(m); else runs.push([m]);
+  }
+  const by = Map.groupBy ? Map.groupBy(runs, x => period(x[0].ts)) : runs.reduce((map, x) => map.set(period(x[0].ts), [...map.get(period(x[0].ts)) || [], x]), new Map());
+  const fine = [...by.values()].some(x => x.length >= 3);
+  const out = fine ? runs.map(x => [hhmm(x[0].ts), x]) : [...by].map(([k, x]) => [k, x.flat()]);
+  if (late.length) out.push(['補記', late]);
+  return out;
+}
 function card(e) {
-  const n = e.photos.length;
-  // 文字全部顯示。沒取標題時，第一行夠短就當標題；太長就當一般內文
-  const lines = e.body.replace(/\n{2,}/g, '\n').trim().split('\n');
-  let title = e.title || (lines[0].length <= 24 ? lines.shift() : '');
-  let body = lines.join('\n').trim(), quote = e.quote, plain = false;
-  if (!title && quote) { title = quote; }
-  if (!title && body) { title = body; body = ''; plain = true; }
-  if (!title) title = n ? `${n} 張照片` : '這天的歌';
-  if (quote === title) quote = '';
-  const words = (quote || body) && h('div.words', {}, quote && h('p.quote', {}, quote), body && h('p.body', {}, body));
-  const beside = n === 1 && words && quote.length + body.length <= 80 && body.split('\n').length <= 5; // 字多時照片移到下面
-  const photo = p => h('button', { 'aria-label': '看照片', onclick: () => view(p, photosOf(e)) }, pic(p));
+  const tidy = t => t.replace(/\n{2,}/g, '\n').trim(), quote = tidy(e.quote);
   // 文字和照片分成不同按鈕：點文字開日記，點照片看大圖，照片列才能順順地橫滑
-  const open = (cls, ...kids) => h('button.open' + cls, { onclick: () => openDay(e.day) }, ...kids);
+  const open = (...kids) => h('button.open', { onclick: () => openDay(e.day) }, ...kids);
+  const photo = p => h('button', { 'aria-label': '看照片', onclick: () => view(p, photosOf(e)) }, pic(p));
+  let marked = false; // 摘句在內文裡畫重點；內文找不到才另外列出
+  const words = text => {
+    const at = quote && !marked ? text.indexOf(quote) : -1;
+    if (at < 0) return [text];
+    marked = true;
+    return [text.slice(0, at), h('mark', {}, quote), text.slice(at + quote.length)];
+  };
+  const part = (id, label, text, photos, songs) => (text || photos.length > 0 || songs.length > 0) && h('div.part' + (text ? '' : '.bare'), { id },
+    open(label && h('span.when', {}, label), text && h('p.body', {}, ...words(text))),
+    photos.length > 0 && strip(photos, photo, photos.length === 1 ? 130 : 150),
+    songs.length > 0 && h('div.songs', {}, songs.map(songOf)));
+  const songsIn = list => list.filter(m => m.song);
+  const body = e.custom // 自己改寫過的內文沒有時間，整篇顯示
+    ? [part('p' + e.day, '', tidy(e.body), e.photos, songsIn(e.list))]
+    : parts(e.list).map(([label, list]) => part('p' + list[0].id, label, tidy(list.map(m => m.text).filter(Boolean).join('\n')), list.flatMap(m => m.photos).filter(p => !e.hidden.has(p)), songsIn(list)));
+  const title = tidy(e.title) || quote;
+  const sum = [e.list.length && `${e.list.length} 則`, e.photos.length && `${e.photos.length} 張照片`, e.songs.length && `${e.songs.length} 首歌`].filter(Boolean).join(' · ');
   return h('div.card', { id: 'c' + e.day },
-    open('', h('header', {}, dateMark(e.day), h('h2' + (plain ? '.plain' : ''), {}, title), icon('right')), !beside && words),
-    beside ? h('div.side', {}, sideShot(e.photos[0], photo), open('.words', ...words.childNodes))
-      : n > 0 && strip(e.photos, photo, n === 1 ? 130 : 150),
-    songList(e));
+    open(h('header', {}, dateMark(e.day), h('h2' + (title ? '' : '.sum'), {}, title || sum), icon('right')),
+      quote && !marked && quote !== title && h('p.quote', {}, quote)),
+    ...body.filter(Boolean));
 }
 const songList = e => e.songs.length > 0 && h('div.songs', {}, e.list.filter(m => m.song).map(m => songOf(m)));
 function musicCard(e) {
@@ -606,11 +624,6 @@ function musicCard(e) {
     rest.length > 0 && h('div.songs', {}, rest.map(m => songOf(m))));
 }
 const photosOf = e => e.photos.map(p => [p, e.list.find(m => m.photos.includes(p))]);
-function sideShot(p, make) {
-  const el = make(p), r = S.ratio(p);
-  el.style.width = `${Math.min(104, 128 * r)}px`; el.style.aspectRatio = r;
-  return el;
-}
 function blank(k) {
   const now = k === S.today();
   if (mode === 'music') return h('div.card.blank', { id: 'c' + k },
@@ -850,8 +863,6 @@ $('#btn-settings').onclick = async () => {
         row('粗細', null, segment('粗細', 'weight', [['normal', '正常'], ['bold', '粗體']])),
         row('大小', null, segment('大小', 'size', [['s', '小'], ['m', '標準'], ['l', '大']])),
         h('div.sample', { 'aria-hidden': 'true' }, h('b', {}, '傍晚的風很舒服'), h('p', {}, '多繞了一條沒走過的巷子，發現一間還亮著燈的書店。'))),
-      h('h2', {}, '鍵盤'),
-      h('div.group', {}, row('上方按鈕列', h('small', {}, '試驗中，隱藏不一定有效'), segment('鍵盤上方按鈕列', 'bar', [['hide', '隱藏'], ['show', '顯示']], armBar))),
       h('h2', {}, '資料'),
       h('div.group', {}, row('換日時間', h('small', {}, '在這之前寫的內容，算在前一天'), h('span', {}, '凌晨 4:00')), row('已使用空間', null, used)),
       h('p.fine', {}, '日記只存在這台裝置裡，不會上傳。刪除主畫面的 app 或清除網站資料，日記會一起消失，請記得備份。')));

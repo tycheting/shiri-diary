@@ -1,8 +1,8 @@
 // 外觀設定。放在 <head> 先執行，畫面出現前就套用，避免閃一下。
 (() => {
   const KEY = 'shiri-prefs', root = document.documentElement;
-  const DEFAULTS = { theme: 'auto', font: 'sans', weight: 'normal', size: 'm', bar: 'hide' };
-  const OK = { theme: ['auto', 'light', 'dark'], font: ['sans', 'serif'], weight: ['normal', 'bold'], size: ['s', 'm', 'l'], bar: ['hide', 'show'] };
+  const DEFAULTS = { theme: 'auto', font: 'sans', weight: 'normal', size: 'm' };
+  const OK = { theme: ['auto', 'light', 'dark'], font: ['sans', 'serif'], weight: ['normal', 'bold'], size: ['s', 'm', 'l'] };
   const dark = matchMedia('(prefers-color-scheme: dark)');
   const prefs = { ...DEFAULTS };
   try { const saved = JSON.parse(localStorage.getItem(KEY)) || {}; for (const k in OK) if (OK[k].includes(saved[k])) prefs[k] = saved[k]; } catch {}
