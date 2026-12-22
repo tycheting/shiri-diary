@@ -358,6 +358,16 @@ function editMsg(m) {
 const input = $('#text');
 let busy = false;
 const DRAFT = 'shiri-draft';
+/* 試驗：iOS 鍵盤上方的 ∧ ∨ ✓ 沒有正式方法可關。先宣告不需要鍵盤，聚焦後再改回來，有些版本會因此不顯示那一條。
+   WebKit 原始碼看不出這招有效；沒用或鍵盤出不來時，可在設定關掉。 */
+let barTimer;
+function armBar() {
+  clearTimeout(barTimer);
+  prefs.get('bar') === 'hide' ? input.inputMode = 'none' : input.removeAttribute('inputmode');
+}
+input.addEventListener('focus', () => { clearTimeout(barTimer); if (prefs.get('bar') === 'hide') barTimer = setTimeout(() => { input.inputMode = 'text'; }, 100); });
+input.addEventListener('blur', armBar);
+armBar();
 function syncComposer() {
   grow(input);
   $('#btn-send').disabled = busy || (!input.value.trim() && !tray.length && !picked);
@@ -840,6 +850,8 @@ $('#btn-settings').onclick = async () => {
         row('粗細', null, segment('粗細', 'weight', [['normal', '正常'], ['bold', '粗體']])),
         row('大小', null, segment('大小', 'size', [['s', '小'], ['m', '標準'], ['l', '大']])),
         h('div.sample', { 'aria-hidden': 'true' }, h('b', {}, '傍晚的風很舒服'), h('p', {}, '多繞了一條沒走過的巷子，發現一間還亮著燈的書店。'))),
+      h('h2', {}, '鍵盤'),
+      h('div.group', {}, row('上方按鈕列', h('small', {}, '試驗中，隱藏不一定有效'), segment('鍵盤上方按鈕列', 'bar', [['hide', '隱藏'], ['show', '顯示']], armBar))),
       h('h2', {}, '資料'),
       h('div.group', {}, row('換日時間', h('small', {}, '在這之前寫的內容，算在前一天'), h('span', {}, '凌晨 4:00')), row('已使用空間', null, used)),
       h('p.fine', {}, '日記只存在這台裝置裡，不會上傳。刪除主畫面的 app 或清除網站資料，日記會一起消失，請記得備份。')));
