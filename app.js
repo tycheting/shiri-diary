@@ -545,7 +545,7 @@ function writeFor(day) { document.querySelectorAll('dialog[open]').forEach(d => 
 
 /* ---------- 記錄 ---------- */
 const CAL = 'shiri-calendar';
-let anchor, pinned = !!localStorage.getItem(CAL), expanded = localStorage.getItem(CAL) === 'open';
+let anchor, guessed = false, pinned = !!localStorage.getItem(CAL), expanded = localStorage.getItem(CAL) === 'open';
 const monthOf = k => k.slice(0, 7);
 let mode = 'diary'; // 或 'music'
 [...$('#dock').children].forEach((b, i, all) => b.addEventListener('click', () => {
@@ -561,6 +561,8 @@ let mode = 'diary'; // 或 'music'
 function renderLog(scroll = false, hop = false) {
   const music = mode === 'music', t = S.today();
   const all = music ? new Map([...S.entries()].filter(([, e]) => e.songs.length)) : S.entries();
+  if (scroll === 'auto' && guessed) anchor = t; // 上次是自動挑的日子，重新挑
+  guessed = false;
   anchor ??= t;
   const d = S.dateOf(anchor), first = monthOf(anchor) + '-01';
   const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(), lead = (S.dateOf(first).getDay() + 6) % 7;
@@ -572,7 +574,7 @@ function renderLog(scroll = false, hop = false) {
     if (n < 1 || n > last) return h('span.cell');
     const k = S.addDays(first, n - 1), e = all.get(k);
     const cls = ['cell', e && 'has', n === 1 && 'first', k === t && 'today', k === anchor && 'sel', k === anchor && hop && 'hop'].filter(Boolean).join('.');
-    return h('button.' + cls, { disabled: k > t, 'aria-label': `${dayLabel(k)}${e ? (music ? '，有歌曲' : '，有日記') : ''}`, 'aria-pressed': String(k === anchor), onclick: () => { anchor = k; renderLog('smooth', true); } },
+    return h('button.' + cls, { disabled: k > t, 'aria-label': `${dayLabel(k)}${e ? (music ? '，有歌曲' : '，有日記') : ''}`, 'aria-pressed': String(k === anchor), onclick: () => { anchor = k; guessed = false; renderLog('smooth', true); } },
       e && (music ? songArt(e.songs.at(-1)) : e.cover && pic(e.cover)), h('span', {}, n === 1 ? `${d.getMonth() + 1}月` : String(n)));
   }));
   const toggle = h('button', { 'aria-label': `${d.getFullYear()}年${d.getMonth() + 1}月，展開或收合月曆`, onclick: () => cal.toggle() },
@@ -603,13 +605,28 @@ function renderLog(scroll = false, hop = false) {
   const slid = [...document.querySelectorAll('#cards .strip')].map(s => [s.closest('[id]').id, s.scrollLeft]).filter(s => s[1]);
   $('#cards').replaceChildren(...list.map(r => r[1]));
   for (const [id, x] of slid) { const s = document.getElementById(id)?.querySelector('.strip'); if (s) s.scrollLeft = x; }
-  if (scroll) document.getElementById('c' + anchor)?.scrollIntoView({ block: 'start', behavior: calm.matches ? 'auto' : scroll });
+  if (!scroll) return;
+  const box = $('#cards'), el = document.getElementById('c' + anchor);
+  const bottom = box.lastElementChild.getBoundingClientRect().bottom, fits = bottom - box.firstElementChild.getBoundingClientRect().top + 96 <= box.clientHeight;
+  if (!el || fits) return box.style.removeProperty('--tail'); // 一個畫面放得下就不用移動
+  // 今天還沒寫，就停在這個月最新有內容的那天
+  if (scroll === 'auto' && anchor === t && !have.has(t) && month.length) {
+    anchor = month.at(-1).day;
+    renderLog(scroll);
+    guessed = true;
+    return;
+  }
+  // 後面的內容不夠長時補一點空白，那天的標題才能停在最上面，不會切到前一天
+  const tail = Math.max(0, box.clientHeight - (bottom - el.getBoundingClientRect().top)), old = parseFloat(box.style.getPropertyValue('--tail')) || 0;
+  box.style.setProperty('--tail', `${scroll === 'smooth' ? Math.max(tail, old) : tail}px`); // 滑動時不縮短，畫面才不會先跳一下
+  el.scrollIntoView({ block: 'start', behavior: calm.matches ? 'auto' : scroll });
 }
 const keepCalendar = () => pinned ? localStorage.setItem(CAL, expanded ? 'open' : 'closed') : localStorage.removeItem(CAL);
 
 function moveMonth(n) {
   const d = S.dateOf(anchor), t = S.today(), m = S.keyOf(new Date(d.getFullYear(), d.getMonth() + n, 1, 12));
   if (monthOf(m) > monthOf(t)) return;
+  guessed = false;
   // 停在那個月最後一篇日記；沒有日記就停在月底
   const end = S.keyOf(new Date(d.getFullYear(), d.getMonth() + n + 1, 0, 12));
   anchor = monthOf(m) === monthOf(t) ? t : [...S.entries().keys()].filter(k => monthOf(k) === monthOf(m)).sort().at(-1) || end;
