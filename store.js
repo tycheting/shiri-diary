@@ -5,16 +5,19 @@
 //        links [{ url, title, desc, site, image:photoId|null, color, done, tries }]
 // days   { day, title, quote, body, bodyAt, cover, hidden:[photoId], upd }
 //        body 為 null 代表自動由訊息整理；bodyAt 是使用者改寫內文的時間
+//        deco { photos:{ photoId:{x,y,w,r} }, stickers:[{k,id,x,y,w,r}] }：日記本裡拖曳過的位置，x、y 是中心點，都以頁寬為 1
+// stickers { id, created }：貼紙盒，圖檔在 photos；fonts { id:'n'|'b', data }：使用者匯入的字體，不進備份
 // photos { id, type, w, h, full:ArrayBuffer, thumb:ArrayBuffer }
 
 export const DAY_START_HOUR = 4; // 凌晨 4 點換日
 
 const DB_NAME = 'shiri-diary';
-const STORES = ['msgs', 'days', 'photos'];
+const STORES = ['msgs', 'days', 'photos', 'stickers', 'fonts'];
 let db;
 
 export const msgs = new Map();
 export const days = new Map();
+export const stickers = new Map();
 
 /** 訊息用到的所有圖檔，包含歌曲封面和連結縮圖。 */
 const filesOf = m => [...m.photos, m.song?.cover, ...(m.links || []).map(l => l.image)].filter(Boolean);
@@ -44,13 +47,11 @@ export function tsOnDay(key, now = new Date()) {
 /* ---------- IndexedDB ---------- */
 function open() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open(DB_NAME, 1);
+    const r = indexedDB.open(DB_NAME, 2);
     r.onupgradeneeded = () => {
-      r.result.createObjectStore('msgs', { keyPath: 'id' });
-      r.result.createObjectStore('days', { keyPath: 'day' });
-      r.result.createObjectStore('photos', { keyPath: 'id' });
+      for (const s of STORES) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: s === 'days' ? 'day' : 'id' });
     };
-    r.onsuccess = () => res(r.result);
+    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); };
     r.onerror = () => rej(r.error);
   });
 }
@@ -67,20 +68,16 @@ const read = store => db.transaction(store).objectStore(store);
 
 export async function init() {
   db = await open();
-  // 清掉沒有訊息引用的照片（刪除訊息後留下的）；同一個交易內完成
-  await write(s => {
-    s('msgs').getAll().onsuccess = e => {
-      const used = new Set(e.target.result.flatMap(filesOf));
-      s('photos').getAllKeys().onsuccess = k => {
-        for (const id of k.target.result) if (!used.has(id)) s('photos').delete(id);
-      };
-    };
-  });
   await reload();
+  // 清掉沒有人引用的圖檔（刪除訊息或貼紙後留下的）
+  const used = new Set(allFiles());
+  await write(s => { s('photos').getAllKeys().onsuccess = k => { for (const id of k.target.result) if (!used.has(id)) s('photos').delete(id); }; });
   await loadSizes();
 }
+const allFiles = () => [...[...msgs.values()].flatMap(filesOf), ...stickers.keys(), ...[...days.values()].flatMap(d => (d.deco?.stickers || []).map(x => x.id))];
 async function reload() {
-  msgs.clear(); days.clear();
+  msgs.clear(); days.clear(); stickers.clear();
+  for (const x of await req(read('stickers').getAll())) stickers.set(x.id, x);
   for (const m of await req(read('msgs').getAll())) msgs.set(m.id, m);
   for (const d of await req(read('days').getAll())) days.set(d.day, d);
 }
@@ -98,6 +95,15 @@ export async function deleteMsg(id) {
   await write(s => s('msgs').delete(id));
   msgs.delete(id);
 }
+export async function addSticker(photo) {
+  const x = { id: photo.id, created: Date.now() };
+  await write(s => { s('photos').put(photo); s('stickers').put(x); });
+  setSize(photo); stickers.set(x.id, x);
+}
+/** 只從貼紙盒拿掉；已經貼在日記裡的還會留著。 */
+export async function dropSticker(id) { await write(s => s('stickers').delete(id)); stickers.delete(id); }
+export const saveFonts = list => write(s => { s('fonts').clear(); for (const f of list) s('fonts').put(f); });
+export const loadFonts = () => req(read('fonts').getAll());
 export async function saveDay(day, patch) {
   const cur = days.get(day) || { day, title: '', quote: '', body: null, bodyAt: 0, cover: null, hidden: [] };
   const next = { ...cur, ...patch, upd: Date.now() };
@@ -131,7 +137,7 @@ export function entryOf(key, list = sorted().filter(m => m.day === key)) {
     day: key, list, title: d.title || '', quote: d.quote || '', custom,
     body: custom ? d.body : autoBody(list),
     fresh: custom ? list.filter(m => m.text && m.created > d.bodyAt) : [],
-    all, hidden, cover,
+    all, hidden, cover, deco: d.deco || {},
     songs: list.filter(m => m.song).map(m => m.song),
     links: list.flatMap(m => m.links || []),
     photos: cover ? [cover, ...shown.filter(p => p !== cover)] : [],
@@ -146,7 +152,7 @@ function keepSizes() { try { localStorage.setItem(SIZES, JSON.stringify([...rati
 export const ratio = id => ratios.get(id) || 1;
 async function loadSizes() {
   try { for (const [k, v] of JSON.parse(localStorage.getItem(SIZES)) || []) ratios.set(k, v); } catch {}
-  const used = new Set([...msgs.values()].flatMap(m => m.photos));
+  const used = new Set(allFiles());
   for (const k of ratios.keys()) if (!used.has(k)) ratios.delete(k);
   for (const id of used) if (!ratios.has(id)) { const p = await req(read('photos').get(id)); if (p) setSize(p); }
 }
@@ -333,21 +339,21 @@ class Zip {
 
 export async function exportBackup(onProgress = () => {}) {
   const zip = new Zip();
-  const used = [...new Set([...msgs.values()].flatMap(filesOf))];
+  const used = [...new Set(allFiles())];
   const meta = [];
   for (let i = 0; i < used.length; i++) {
     const p = await req(read('photos').get(used[i]));
     if (p) {
       meta.push({ id: p.id, type: p.type, w: p.w, h: p.h });
-      zip.add(`photos/${p.id}.jpg`, p.full);
-      zip.add(`thumbs/${p.id}.jpg`, p.thumb);
+      if (p.type === 'image/png') zip.add(`photos/${p.id}.png`, p.full); // 貼紙
+      else { zip.add(`photos/${p.id}.jpg`, p.full); zip.add(`thumbs/${p.id}.jpg`, p.thumb); }
     }
     onProgress(i + 1, used.length);
   }
   const text = [...entries().values()].sort((a, b) => a.day < b.day ? -1 : 1)
     .map(e => [`# ${e.day}${e.title ? ' ' + e.title : ''}`, e.quote && `> ${e.quote}`, e.body, ...e.songs.map(x => `♪ ${x.name}　${x.artist}`), ...e.links.map(x => `[${(x.title || x.url).replace(/[[\]]/g, '')}](${x.url})`), ...e.photos.map(p => `![](photos/${p}.jpg)`)].filter(Boolean).join('\n\n')).join('\n\n---\n\n');
   zip.add('日記.md', text);
-  zip.add('data.json', JSON.stringify({ app: 'shiri', version: 1, exported: Date.now(), msgs: [...msgs.values()], days: [...days.values()], photos: meta }));
+  zip.add('data.json', JSON.stringify({ app: 'shiri', version: 1, exported: Date.now(), msgs: [...msgs.values()], days: [...days.values()], stickers: [...stickers.values()], photos: meta }));
   return new File([zip.finish()], `拾日備份-${keyOf(new Date())}.zip`, { type: 'application/zip' });
 }
 
@@ -390,6 +396,13 @@ const songOf = x => x && isId(String(x.id)) && str(x.name) ? { id: String(x.id),
 
 const linkOf = x => x && linkUrl(str(x.url)) ? { ...newLink(linkUrl(x.url)), title: str(x.title), desc: str(x.desc), site: str(x.site), image: isId(x.image) ? x.image : null, color: /^#[0-9a-f]{6}$/.test(x.color) ? x.color : '', done: !!x.done, tries: num(x.tries) } : null;
 
+const spot = x => x && [x.x, x.y, x.w, x.r].every(Number.isFinite) ? { x: x.x, y: x.y, w: Math.min(1.2, Math.max(.05, x.w)), r: x.r } : null;
+function decoOf(x) {
+  if (!x || typeof x !== 'object') return null;
+  const photos = Object.fromEntries(Object.entries(x.photos || {}).filter(([k, v]) => isId(k) && spot(v)).map(([k, v]) => [k, spot(v)]));
+  return { photos, stickers: (Array.isArray(x.stickers) ? x.stickers : []).filter(s => isId(s?.k) && isId(s.id) && spot(s)).map(s => ({ k: s.k, id: s.id, ...spot(s) })) };
+}
+
 /** 合併匯入：不會刪除現有內容；同一筆資料保留較新的版本。 */
 export async function importBackup(file, onProgress = () => {}) {
   const get = await readZip(file);
@@ -401,23 +414,25 @@ export async function importBackup(file, onProgress = () => {}) {
   const newMsgs = (data.msgs || []).filter(m => isId(m.id) && isDay(m.day) && Number.isFinite(m.ts) && !(msgs.get(m.id)?.upd >= m.upd))
     .map(m => ({ id: m.id, ts: m.ts, day: m.day, text: str(m.text), photos: ids(m.photos), ...(songOf(m.song) && { song: songOf(m.song) }), ...(Array.isArray(m.links) && { links: m.links.map(linkOf).filter(Boolean) }), created: num(m.created) || m.ts, upd: num(m.upd) }));
   const newDays = (data.days || []).filter(d => isDay(d.day) && !(days.get(d.day)?.upd >= d.upd))
-    .map(d => ({ day: d.day, title: str(d.title), quote: str(d.quote), body: typeof d.body === 'string' ? d.body : null, bodyAt: num(d.bodyAt), cover: isId(d.cover) ? d.cover : null, hidden: ids(d.hidden), upd: num(d.upd) }));
+    .map(d => ({ day: d.day, title: str(d.title), quote: str(d.quote), body: typeof d.body === 'string' ? d.body : null, bodyAt: num(d.bodyAt), cover: isId(d.cover) ? d.cover : null, hidden: ids(d.hidden), ...(decoOf(d.deco) && { deco: decoOf(d.deco) }), upd: num(d.upd) }));
+  const newStickers = (Array.isArray(data.stickers) ? data.stickers : []).filter(x => isId(x?.id) && !stickers.has(x.id)).map(x => ({ id: x.id, created: num(x.created) }));
 
   const have = new Set(await req(read('photos').getAllKeys()));
-  const need = new Set(newMsgs.flatMap(filesOf));
+  const need = new Set([...newMsgs.flatMap(filesOf), ...newStickers.map(x => x.id), ...newDays.flatMap(d => (d.deco?.stickers || []).map(x => x.id))]);
   const todo = (data.photos || []).filter(p => isId(p.id) && need.has(p.id) && !have.has(p.id));
   // 照片先寫入，訊息最後寫：中途失敗時不會留下缺照片的訊息
   for (let i = 0; i < todo.length; i++) {
     const { id, w, h } = todo[i];
-    const full = await get(`photos/${id}.jpg`);
+    const png = todo[i].type === 'image/png', full = await get(`photos/${id}.${png ? 'png' : 'jpg'}`);
     if (!full) throw new Error('備份檔缺少照片');
     const thumb = await get(`thumbs/${id}.jpg`) || full;
-    await write(s => s('photos').put({ id, type: 'image/jpeg', w: num(w), h: num(h), full, thumb }));
+    await write(s => s('photos').put({ id, type: png ? 'image/png' : 'image/jpeg', w: num(w), h: num(h), full, thumb }));
     onProgress(i + 1, todo.length);
   }
   await write(s => {
     for (const m of newMsgs) s('msgs').put(m);
     for (const d of newDays) s('days').put(d);
+    for (const x of newStickers) s('stickers').put(x);
   });
   await reload();
   await loadSizes();
