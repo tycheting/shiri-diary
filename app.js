@@ -1,4 +1,5 @@
 import * as S from './store.js';
+S.setDayStart(+prefs.get('daystart'));
 
 /* ---------- 小工具 ---------- */
 const $ = s => document.querySelector(s);
@@ -738,8 +739,8 @@ const cal = {
 addEventListener('resize', () => { if (tab === 'log' && cal.box) cal.measure(cal.rows, cal.row); });
 const dateMark = k => { const d = S.dateOf(k); return h('span.d', {}, h('b', {}, String(d.getDate())), `週${WEEK[d.getDay()]}`); };
 
-/* 一天從凌晨 4 點開始，所以「凌晨」排在最後 */
-const period = ts => { const x = new Date(ts).getHours(); return x < 4 ? '凌晨' : x < 11 ? '早上' : x < 13 ? '中午' : x < 18 ? '下午' : '晚上'; };
+/* 過了半夜還算前一天的，一律叫「凌晨」，排在那天最後 */
+const period = ({ ts, day }) => { const d = new Date(ts), x = d.getHours(); return x < 4 || S.keyOf(d) > day ? '凌晨' : x < 11 ? '早上' : x < 13 ? '中午' : x < 18 ? '下午' : '晚上'; };
 const hhmm = ts => { const d = new Date(ts); return [d.getHours(), d.getMinutes()].map(n => String(n).padStart(2, '0')).join(':'); };
 /**
  * 把一天的訊息排成一則一則，回傳 [標籤, 訊息]；和前一則同一段時，標籤是空的。
@@ -750,9 +751,9 @@ function parts(list) {
   const runs = [];
   for (const m of list) {
     const run = runs.at(-1);
-    if (run && m.ts - run.at(-1).ts < 600000 && period(m.ts) === period(run[0].ts)) run.push(m); else runs.push([m]);
+    if (run && m.ts - run.at(-1).ts < 600000 && period(m) === period(run[0])) run.push(m); else runs.push([m]);
   }
-  const by = Map.groupBy ? Map.groupBy(runs, x => period(x[0].ts)) : runs.reduce((map, x) => map.set(period(x[0].ts), [...map.get(period(x[0].ts)) || [], x]), new Map());
+  const by = Map.groupBy ? Map.groupBy(runs, x => period(x[0])) : runs.reduce((map, x) => map.set(period(x[0]), [...map.get(period(x[0])) || [], x]), new Map());
   const fine = [...by.values()].some(x => x.length >= 3);
   const groups = fine ? runs.map(x => [hhmm(x[0].ts), x]) : [...by].map(([k, x]) => [k, x.flat()]);
   const single = by.size < 2;
@@ -1816,6 +1817,16 @@ $('#btn-settings').onclick = async () => {
     row('離開多久後上鎖', null, segment('離開多久後上鎖', lockAfter, [['0', '馬上'], ['60', '1 分'], ['300', '5 分']])),
     h('button.line', { onclick: () => confirmCode('輸入現在的密碼', () => newCode(() => { again(); toast('密碼改好了'); })) }, h('div', {}, h('b', {}, '更改密碼')), icon('right')),
   ] : [row('密碼鎖', h('small', {}, '打開 app 時要輸入密碼'), h('button.pill', { onclick: () => newCode(() => { again(); toast('密碼鎖開好了'); }) }, '設定'))];
+  // 換日時間
+  const dayName = n => n === 0 ? '半夜 12:00' : n === 6 ? '早上 6:00' : `凌晨 ${n}:00`, dayNote = h('small', {}), dayText = h('span', {});
+  const sayDay = () => { const n = +prefs.get('daystart'); dayText.textContent = dayName(n); dayNote.textContent = n ? '在這之前寫的，算在前一天' : '過了 12 點就是新的一天'; };
+  const dayPick = h('select', { 'aria-label': '換日時間', onchange: e => {
+    const old = S.today();
+    prefs.set('daystart', e.target.value); S.setDayStart(+e.target.value); sayDay();
+    if (S.today() !== old) { if (anchor === old) anchor = null; seen = S.today(); if (backfill === seen) setBackfill(null); }
+    refresh(); toast('換日時間改好了，之後寫的會照新的時間算');
+  } }, ...[0, 1, 2, 3, 4, 5, 6].map(n => h('option', { value: String(n) }, dayName(n))));
+  dayPick.value = prefs.get('daystart'); sayDay();
   const used = h('span', {}, '計算中'), count = S.entries().size;
 
   dlg.replaceChildren(
@@ -1839,7 +1850,7 @@ $('#btn-settings').onclick = async () => {
       h('div.group', {}, row('顯示標題和縮圖', h('small', {}, '關掉後，網址不會送出去'), segment('顯示連結的標題和縮圖', 'links', [['on', '開'], ['off', '關']], v => { if (v === 'on') { tried.clear(); failed.clear(); fillLinks(); } }))),
       h('p.fine', {}, '開著時，貼上的網址會送到 Jina（r.jina.ai）讀取標題，縮圖經由 wsrv.nl 下載。日記的文字和照片不會送出。'),
       h('h2', {}, '資料'),
-      h('div.group', {}, row('換日時間', h('small', {}, '在這之前寫的內容，算在前一天'), h('span', {}, '凌晨 4:00')), row('已使用空間', null, used)),
+      h('div.group', {}, row('換日時間', dayNote, h('span.choose', {}, dayText, icon('down'), dayPick)), row('已使用空間', null, used)),
       h('p.fine', {}, '日記只存在這台裝置裡，不會上傳。刪除主畫面的 app 或清除網站資料，日記會一起消失，請記得備份。')));
   present(dlg);
   const est = await navigator.storage?.estimate?.().catch(() => null);

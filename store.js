@@ -9,7 +9,8 @@
 // stickers { id, created }：貼紙盒，圖檔在 photos；fonts { id:'n'|'b', data }：使用者匯入的字體，不進備份
 // photos { id, type, w, h, full:ArrayBuffer, thumb:ArrayBuffer }
 
-export const DAY_START_HOUR = 4; // 凌晨 4 點換日
+let dayStart = 4; // 幾點換日，可以在設定裡改。每則訊息存檔時就記下屬於哪一天，改了只影響之後寫的
+export const setDayStart = h => { dayStart = h; };
 
 const DB_NAME = 'shiri-diary';
 const STORES = ['msgs', 'days', 'photos', 'stickers', 'fonts'];
@@ -31,7 +32,7 @@ export const keyOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.g
 export const dateOf = key => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d, 12); };
 export function dayOfTs(ts) {
   const d = new Date(ts);
-  if (d.getHours() < DAY_START_HOUR) d.setDate(d.getDate() - 1);
+  if (d.getHours() < dayStart) d.setDate(d.getDate() - 1);
   return keyOf(d);
 }
 export const today = () => dayOfTs(Date.now());
@@ -39,7 +40,7 @@ export function addDays(key, n) { const d = dateOf(key); d.setDate(d.getDate() +
 /** 把「現在的時刻」放到指定的日子上，凌晨時段屬於前一天。 */
 export function tsOnDay(key, now = new Date()) {
   const d = dateOf(key);
-  if (now.getHours() < DAY_START_HOUR) d.setDate(d.getDate() + 1);
+  if (now.getHours() < dayStart) d.setDate(d.getDate() + 1);
   d.setHours(now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
   return d.getTime();
 }

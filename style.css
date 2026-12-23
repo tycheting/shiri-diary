@@ -286,6 +286,11 @@ dialog.closing { pointer-events: none; }
 .line small { display: block; font-size: 11.5px; line-height: 17px; color: var(--faint); margin-top: 1px; }
 .line > span { color: var(--muted); flex: none; }
 .line > svg { width: 14px; height: 14px; color: var(--faint); flex: none; }
+/* 看起來是文字加箭頭，點下去是系統的選單 */
+.line > .choose { position: relative; display: flex; align-items: center; gap: 5px; min-height: 44px; margin: -8px 0; color: var(--accent); }
+.choose svg { width: 13px; height: 13px; }
+.choose select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; -webkit-appearance: none; appearance: none; border: 0; cursor: pointer; }
+.choose:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; } .choose:not(:has(:focus-visible)) { outline: none; }
 button.line:active { background: var(--sunk); scale: 1; }
 .line .pill { min-height: 36px; padding: 6px 17px; font-weight: 600; box-shadow: none; background: var(--mint); color: var(--on-accent); }
 .meter { height: 6px; margin: 0 17px 15px; border-radius: 3px; background: var(--sunk); overflow: hidden; }
