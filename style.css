@@ -161,17 +161,18 @@ img.late { animation: fade .25s; }
 #cards { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px max(96px + var(--bottom), var(--tail, 0px)); }
 .card { display: block; width: 100%; text-align: left; padding: 13px 0 16px; border-bottom: 1px solid var(--line); }
 .card:last-child { border: 0; }
-.card header { display: flex; align-items: baseline; }
+.card header { display: flex; align-items: flex-start; }
 .card .d { color: var(--date); font-size: 11px; flex: 0 0 58px; }
-/* 日期和星期排同一行，標題列才不會被撐高，標題能貼近自己的內文 */
-.card .d b { font-size: 19px; line-height: 23px; font-weight: 600; margin-right: 3px; }
-.card .d { white-space: nowrap; letter-spacing: -.2px; }
+/* 日期疊著星期，共 33px 高；標題上下各留 6px，正好對齊這一塊的中間，下面的內文就能貼近標題 */
+.card .d b { display: block; font-size: 19px; line-height: 20px; font-weight: 600; }
+.card .d { line-height: 13px; }
+.card header h2 { padding: 6px 0; min-height: 33px; }
 .card h2 { flex: 1; min-width: 0; font: var(--d-title) calc(13.5px * var(--k))/1.56 var(--d-font); overflow-wrap: anywhere; }
 .card h2.sum { font: inherit; font-size: 11.5px; color: var(--faint); }
-.card header svg { width: 14px; height: 14px; color: var(--faint); align-self: flex-start; margin: 4px 0 0 8px; }
+.card header svg { width: 14px; height: 14px; color: var(--faint); margin: 9px 0 0 8px; }
 .card .words { margin-left: 58px; }
 .quote { color: var(--accent); font-family: var(--d-font); font-weight: var(--d-title); overflow-wrap: anywhere; }
-.card .quote { font-size: calc(13px * var(--k)); line-height: 1.6; margin: 3px 0 0 58px; }
+.card .quote { font-size: calc(13px * var(--k)); line-height: 1.6; margin: 0 0 0 58px; }
 .card p { overflow-wrap: anywhere; }
 .card .body { white-space: pre-line; color: var(--muted); font: var(--d-body) calc(12px * var(--k))/1.6 var(--d-font); margin-top: 3px; }
 /* 一個時段：左邊時間，右邊文字、照片、歌曲 */
@@ -188,7 +189,8 @@ img.late { animation: fade .25s; }
 .part.bare > .strip { margin: 2px -16px 0 0; --lead: 0px; }
 .part.bare > .strip > * { max-width: calc(min(100vw, 680px) - 90px); }
 .part.cont { margin-top: 11px; }
-.open + .part, .open + .part.cont { margin-top: 8px; } /* 標題到內文，要比段落之間近 */
+.open + .part { margin-top: 6px; } /* 標題到內文，要比段落之間近；左邊有時間時多留一點，避免貼到星期 */
+.open + .part.cont { margin-top: 2px; }
 .open { display: block; width: 100%; text-align: left; transition: opacity .18s; }
 .blank h2 { font: inherit; color: var(--muted); }
 .blank .body { margin-top: 0; }
@@ -320,7 +322,7 @@ button:active { scale: .96; }
 .card .songs { margin: 11px 0 0 58px; display: grid; gap: 8px; }
 .inner .songs { margin-top: 18px; display: grid; gap: 10px; }
 .card.music header { align-items: flex-start; }
-.card.music .d { padding-top: 2px; }
+.card.music .d { padding-top: 5px; }
 .card.music .songs { gap: 15px; margin-top: 15px; }
 .tune { flex: 1; min-width: 0; }
 .tune .body { margin-top: 7px; color: var(--ink); font: var(--d-body) calc(12.5px * var(--k))/1.7 var(--d-font); }

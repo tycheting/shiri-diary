@@ -515,15 +515,8 @@ $('#composer').onsubmit = async e => {
   busy = false; syncComposer();
 };
 $('#btn-send').addEventListener('pointerdown', e => e.preventDefault()); // 送出後鍵盤不收起
-// iOS 26 的照片選單固定開在手指最後碰到的位置（WKFileUploadPanel 的 lastInteractionLocation），
-// 先收鍵盤也沒用，還是會開在半空中。所以鍵盤開著時先收鍵盤，再跳自己的底部選單，
-// 使用者在底部點下去，iOS 的選單才會出現在底部
-$('#btn-photo').onclick = () => {
-  if (!document.documentElement.classList.contains('keyboard')) return $('#file').click();
-  const open = id => () => { $('#sheet').close(); $(id).click(); }; // 不等收合動畫，系統畫面才不會疊在上面
-  sheet(option('拍照', open('#shot')), option('選照片', open('#file')));
-};
-$('#shot').onchange = $('#file').onchange = async e => {
+$('#btn-photo').onclick = () => $('#file').click();
+$('#file').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
   busy = true; syncComposer();
   for (const f of files) {
@@ -722,25 +715,21 @@ const dateMark = k => { const d = S.dateOf(k); return h('span.d', {}, h('b', {},
 /* 一天從凌晨 4 點開始，所以「凌晨」排在最後 */
 const period = ts => { const x = new Date(ts).getHours(); return x < 4 ? '凌晨' : x < 11 ? '早上' : x < 13 ? '中午' : x < 18 ? '下午' : '晚上'; };
 const hhmm = ts => { const d = new Date(ts); return [d.getHours(), d.getMinutes()].map(n => String(n).padStart(2, '0')).join(':'); };
-/** 補寫的訊息存的是「補寫當下的鐘點」，不是事情發生的時間；使用者改過時間後就不算 */
-const lateNote = m => { const gap = m.created - m.ts; return gap > 43200000 && gap % 86400000 < 60000; };
 /**
  * 把一天的訊息排成一則一則，回傳 [標籤, 訊息]；和前一則同一段時，標籤是空的。
  * 整天都在同一個時段就不標時間。相隔不到 10 分鐘的訊息算同一次；
  * 有兩個以上時段、而且某個時段寫了 3 次以上，整天就改用「時:分」。
  */
 function parts(list) {
-  const runs = [], late = list.filter(lateNote);
+  const runs = [];
   for (const m of list) {
-    if (late.includes(m)) continue;
     const run = runs.at(-1);
     if (run && m.ts - run.at(-1).ts < 600000 && period(m.ts) === period(run[0].ts)) run.push(m); else runs.push([m]);
   }
   const by = Map.groupBy ? Map.groupBy(runs, x => period(x[0].ts)) : runs.reduce((map, x) => map.set(period(x[0].ts), [...map.get(period(x[0].ts)) || [], x]), new Map());
   const fine = [...by.values()].some(x => x.length >= 3);
   const groups = fine ? runs.map(x => [hhmm(x[0].ts), x]) : [...by].map(([k, x]) => [k, x.flat()]);
-  if (late.length) groups.push(['補記', late]);
-  const single = by.size + (late.length ? 1 : 0) < 2;
+  const single = by.size < 2;
   return groups.flatMap(([label, x]) => x.map((m, i) => [single || i ? '' : label, m]));
 }
 function card(e) {
