@@ -451,7 +451,11 @@ const input = $('#text');
 let busy = false;
 const DRAFT = 'shiri-draft';
 function syncComposer() {
-  grow(input);
+  // 一行放不下時，文字用整排寬度，按鈕排到下面一列。永遠用窄的寬度判斷，才不會兩種排法來回跳
+  const row = input.parentNode, feed = $('#feed'), low = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 4;
+  row.classList.remove('tall'); grow(input);
+  if (input.scrollHeight > 46) { row.classList.add('tall'); grow(input); }
+  if (low) feed.scrollTop = feed.scrollHeight;
   $('#btn-send').disabled = busy || (!input.value.trim() && !tray.length && !picked && !linked.length);
 }
 function keepDraft() { if (!editing) localStorage.setItem(DRAFT, [input.value, ...linked.map(l => l.url)].filter(Boolean).join('\n')); }
