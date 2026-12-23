@@ -152,7 +152,20 @@ function toast(text, action, fn) {
 }
 const fail = e => { console.error(e); toast(e?.name === 'QuotaExceededError' ? '儲存空間不足，沒有存進去' : `出了點問題：${e?.message || e}`); };
 
-function sheet(...kids) {
+/** 收起鍵盤，等畫面真的回到原本的高度。 */
+async function keyboardDown() {
+  if (!document.documentElement.classList.contains('keyboard')) return;
+  document.activeElement?.blur();
+  const until = performance.now() + 700;
+  while (vv && tallest - vv.height > 120 && performance.now() < until) await new Promise(r => setTimeout(r, 30));
+  await new Promise(r => setTimeout(r, 60));
+}
+/** 底部選單。鍵盤開著時先等它收好再出現，否則會先冒在半空中再掉到底部。 */
+let sheetTurn = 0;
+async function sheet(...kids) {
+  const turn = ++sheetTurn;
+  await keyboardDown();
+  if (turn !== sheetTurn) return;
   const d = $('#sheet');
   d.replaceChildren(...kids.filter(Boolean));
   present(d);
@@ -502,8 +515,9 @@ $('#composer').onsubmit = async e => {
   busy = false; syncComposer();
 };
 $('#btn-send').addEventListener('pointerdown', e => e.preventDefault()); // 送出後鍵盤不收起
-// iOS 的照片選單開在手指點到的位置，同時收起鍵盤，版面一動選單就跑掉，網頁控制不了。
-// 所以鍵盤開著時先收鍵盤、跳自己的底部選單，等使用者在底部點下去才叫出 iOS 的選單
+// iOS 26 的照片選單固定開在手指最後碰到的位置（WKFileUploadPanel 的 lastInteractionLocation），
+// 先收鍵盤也沒用，還是會開在半空中。所以鍵盤開著時先收鍵盤，再跳自己的底部選單，
+// 使用者在底部點下去，iOS 的選單才會出現在底部
 $('#btn-photo').onclick = () => {
   if (!document.documentElement.classList.contains('keyboard')) return $('#file').click();
   const open = id => () => { $('#sheet').close(); $(id).click(); }; // 不等收合動畫，系統畫面才不會疊在上面
