@@ -1,7 +1,8 @@
 // 資料層：IndexedDB。文字全部載入記憶體，照片需要時才讀。
 //
-// msgs   { id, ts, day, text, photos:[photoId], song?, created, upd }
+// msgs   { id, ts, day, text, photos:[photoId], song?, links?, created, upd }
 //        song { id, name, artist, album, art, preview, url, cover:photoId|null }
+//        links [{ url, title, desc, site, image:photoId|null, color, done, tries }]
 // days   { day, title, quote, body, bodyAt, cover, hidden:[photoId], upd }
 //        body 為 null 代表自動由訊息整理；bodyAt 是使用者改寫內文的時間
 // photos { id, type, w, h, full:ArrayBuffer, thumb:ArrayBuffer }
@@ -15,8 +16,8 @@ let db;
 export const msgs = new Map();
 export const days = new Map();
 
-/** 訊息用到的所有圖檔，包含歌曲封面。 */
-const filesOf = m => m.song?.cover ? [...m.photos, m.song.cover] : m.photos;
+/** 訊息用到的所有圖檔，包含歌曲封面和連結縮圖。 */
+const filesOf = m => [...m.photos, m.song?.cover, ...(m.links || []).map(l => l.image)].filter(Boolean);
 
 export const uid = () =>
   Date.now().toString(36) + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -132,6 +133,7 @@ export function entryOf(key, list = sorted().filter(m => m.day === key)) {
     fresh: custom ? list.filter(m => m.text && m.created > d.bodyAt) : [],
     all, hidden, cover,
     songs: list.filter(m => m.song).map(m => m.song),
+    links: list.flatMap(m => m.links || []),
     photos: cover ? [cover, ...shown.filter(p => p !== cover)] : [],
   };
 }
@@ -206,6 +208,97 @@ export async function songCover(song) {
   return makePhoto(await r.blob());
 }
 
+/* ---------- 連結 ---------- */
+/** 從文字裡取出網址。整行只有網址的行會拿掉，其他文字原樣保留。 */
+export function findLinks(text) {
+  const urls = [], alone = text.trim();
+  // 單獨貼上的網址可以含中文；夾在句子裡的只取英數符號，才不會把後面的中文吃進去
+  if (/^https?:\/\/\S+$/i.test(alone) && !/https?:/i.test(alone.slice(5)) && linkUrl(alone)) return { text: '', urls: [linkUrl(alone)] };
+  const lines = text.split('\n').map(line => {
+    let hit = false;
+    const out = line.replace(/([ \t]*)(https?:\/\/[!#-;=?-~]+)([ \t]*)/gi, (all, a, raw, b) => {
+      const tail = /[.,;:!?'\])}]*$/.exec(raw)[0], keep = tail.startsWith(')') && raw.includes('(') ? ')' : '';
+      const url = linkUrl(raw.slice(0, raw.length - tail.length) + keep);
+      if (!url) return all;
+      hit = true; urls.push(url);
+      return (tail.slice(keep.length)) + (a || b ? ' ' : '');
+    });
+    return hit ? out.replace(/\(\)|（）|「」|<>/g, '').replace(/ +(?=[，。！？、；：）」』),.!?])/g, '').trim() || null : line;
+  });
+  return { text: urls.length ? lines.filter(l => l !== null).join('\n').trim() : text, urls: [...new Set(urls)] };
+}
+function linkUrl(x) {
+  try { const u = new URL(x); return /^https?:$/.test(u.protocol) && u.hostname.includes('.') && !u.username ? u.href : ''; } catch { return ''; }
+}
+export const newLink = url => ({ url, title: '', desc: '', site: '', image: null, color: '', done: false, tries: 0 });
+
+const unesc = s => new DOMParser().parseFromString(s, 'text/html').documentElement.textContent.trim();
+function readHead(s) {
+  const og = {};
+  for (const [tag] of s.matchAll(/<meta\s[^>]*>/gi)) {
+    const k = /(?:property|name)=["']?([\w:]+)/i.exec(tag)?.[1].toLowerCase(), v = /content="([^"]*)"|content='([^']*)'/i.exec(tag);
+    if (k && v) og[k] ??= unesc(v[1] ?? v[2]);
+  }
+  let title = og['og:title'] || og['twitter:title'] || unesc(/<title[^>]*>([^<]*)/i.exec(s)?.[1] || '');
+  let desc = og['og:description'] || og.description || '', site = og['og:site_name'] || '', image = og['og:image'] || og['twitter:image'] || '';
+  if (/^Google (Maps|地圖)$/.test(title)) {
+    // Google 地圖的標題是通用的，店名要從預先載入的查詢裡拿
+    const q = /\/maps\/preview\/place\?[^"]*?[?&;]q=([^&"]+)/.exec(s)?.[1];
+    let full = ''; try { full = q ? decodeURIComponent(q.replace(/\+/g, ' ')) : ''; } catch {}
+    const i = full.search(/[,，]/);
+    title = i > 0 ? full.slice(0, i) : full; desc = i > 0 ? full.slice(i + 1).trim() : ''; site = 'Google 地圖';
+    if (!(Number(/[?&]zoom=(\d+)/.exec(image)?.[1]) >= 12)) image = ''; // 找不到確切位置時給的是不相干的大範圍地圖
+  }
+  return { title: title.slice(0, 300), desc: desc.slice(0, 300), site: site.slice(0, 80), image };
+}
+/** 卡片底色：取縮圖的主要顏色，再調到文字看得清楚的深淺。 */
+async function mainColor(photo) {
+  const bmp = await createImageBitmap(new Blob([photo.thumb], { type: photo.type })), c = document.createElement('canvas');
+  c.width = c.height = 16;
+  const g = c.getContext('2d'); g.drawImage(bmp, 0, 0, 16, 16);
+  const d = g.getImageData(0, 0, 16, 16).data; let R = 0, G = 0, B = 0, W = 0;
+  for (let i = 0; i < d.length; i += 4) { const w = 8 + Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]); R += d[i] * w; G += d[i + 1] * w; B += d[i + 2] * w; W += w; }
+  const [r, gr, b] = [R, G, B].map(x => x / W / 255), hi = Math.max(r, gr, b), lo = Math.min(r, gr, b), l = (hi + lo) / 2, k = hi - lo;
+  const s = k ? k / (1 - Math.abs(2 * l - 1)) : 0, light = l > .62 && k < .14, L = light ? .82 : Math.min(.42, Math.max(.28, l)), S = Math.min(.45, s);
+  const x = (1 - Math.abs(2 * L - 1)) * S, m = L - x / 2;
+  return '#' + [r, gr, b].map(v => Math.round((m + (k ? (v - lo) / k : 0) * x) * 255).toString(16).padStart(2, '0')).join('');
+}
+const looked = new Map(), found = new Map();
+/** 已經讀好的連結，{ link, photo }。 */
+export const linkReady = url => found.get(url);
+/**
+ * 讀取連結的標題和縮圖。瀏覽器不能直接讀別的網站，所以網址會經過 r.jina.ai，縮圖經過 wsrv.nl。
+ * 失敗會丟出錯誤，下次呼叫會重試。
+ */
+export function lookLink(url) {
+  if (!looked.has(url)) looked.set(url, (async () => {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 25000);
+    try {
+      const r = await fetch('https://r.jina.ai/' + url, { signal: ctl.signal, referrerPolicy: 'no-referrer', headers: { 'X-Return-Format': 'html', 'X-Locale': 'zh-TW', DNT: '1' } });
+      if (!r.ok) throw new Error('連結讀取失敗 ' + r.status);
+      // 邊收邊看，拿到需要的就停，不必下載整頁
+      const rd = r.body.getReader(), td = new TextDecoder(); let s = '', n = 0;
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        n += value.length; s += td.decode(value, { stream: true });
+        if (n > 1500000 || /<\/head>/i.test(s.slice(-value.length - 10)) || ['title', 'image', 'description'].every(k => s.includes('og:' + k + '"'))) { rd.cancel().catch(() => {}); break; }
+      }
+      const { image, ...info } = readHead(s);
+      let photo = null, color = '';
+      if (image) try {
+        const src = new URL(image, url).href;
+        const p = await fetch(`https://wsrv.nl/?url=${encodeURIComponent(src)}&w=240&h=240&fit=cover&output=jpg`, { signal: ctl.signal, referrerPolicy: 'no-referrer' });
+        if (p.ok) { photo = await makePhoto(await p.blob()); color = await mainColor(photo); }
+      } catch (e) { console.warn('連結縮圖讀取失敗', e); }
+      const out = { link: { ...newLink(url), ...info, image: photo?.id || null, color, done: true }, photo };
+      found.set(url, out);
+      return out;
+    } finally { clearTimeout(timer); }
+  })().catch(e => { looked.delete(url); throw e; }));
+  return looked.get(url);
+}
+
 /* ---------- 備份（標準 ZIP，不壓縮，電腦上可直接解開看） ---------- */
 const CRC = new Uint32Array(256).map((_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n; });
 function crc32(u8) { let c = ~0; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 255] ^ (c >>> 8); return ~c >>> 0; }
@@ -252,7 +345,7 @@ export async function exportBackup(onProgress = () => {}) {
     onProgress(i + 1, used.length);
   }
   const text = [...entries().values()].sort((a, b) => a.day < b.day ? -1 : 1)
-    .map(e => [`# ${e.day}${e.title ? ' ' + e.title : ''}`, e.quote && `> ${e.quote}`, e.body, ...e.songs.map(x => `♪ ${x.name}　${x.artist}`), ...e.photos.map(p => `![](photos/${p}.jpg)`)].filter(Boolean).join('\n\n')).join('\n\n---\n\n');
+    .map(e => [`# ${e.day}${e.title ? ' ' + e.title : ''}`, e.quote && `> ${e.quote}`, e.body, ...e.songs.map(x => `♪ ${x.name}　${x.artist}`), ...e.links.map(x => `[${(x.title || x.url).replace(/[[\]]/g, '')}](${x.url})`), ...e.photos.map(p => `![](photos/${p}.jpg)`)].filter(Boolean).join('\n\n')).join('\n\n---\n\n');
   zip.add('日記.md', text);
   zip.add('data.json', JSON.stringify({ app: 'shiri', version: 1, exported: Date.now(), msgs: [...msgs.values()], days: [...days.values()], photos: meta }));
   return new File([zip.finish()], `拾日備份-${keyOf(new Date())}.zip`, { type: 'application/zip' });
@@ -295,6 +388,8 @@ const ids = x => Array.isArray(x) ? x.filter(isId) : [];
 const appleUrl = x => typeof x === 'string' && /^https:\/\/([\w-]+\.)*(apple\.com|mzstatic\.com)\//.test(x) ? x : '';
 const songOf = x => x && isId(String(x.id)) && str(x.name) ? { id: String(x.id), name: x.name, artist: str(x.artist), album: str(x.album), art: appleUrl(x.art), preview: appleUrl(x.preview), url: appleUrl(x.url), cover: isId(x.cover) ? x.cover : null } : null;
 
+const linkOf = x => x && linkUrl(str(x.url)) ? { ...newLink(linkUrl(x.url)), title: str(x.title), desc: str(x.desc), site: str(x.site), image: isId(x.image) ? x.image : null, color: /^#[0-9a-f]{6}$/.test(x.color) ? x.color : '', done: !!x.done, tries: num(x.tries) } : null;
+
 /** 合併匯入：不會刪除現有內容；同一筆資料保留較新的版本。 */
 export async function importBackup(file, onProgress = () => {}) {
   const get = await readZip(file);
@@ -304,7 +399,7 @@ export async function importBackup(file, onProgress = () => {}) {
   if (data.app !== 'shiri' || data.version !== 1) throw new Error('不支援這個備份檔的版本');
 
   const newMsgs = (data.msgs || []).filter(m => isId(m.id) && isDay(m.day) && Number.isFinite(m.ts) && !(msgs.get(m.id)?.upd >= m.upd))
-    .map(m => ({ id: m.id, ts: m.ts, day: m.day, text: str(m.text), photos: ids(m.photos), ...(songOf(m.song) && { song: songOf(m.song) }), created: num(m.created) || m.ts, upd: num(m.upd) }));
+    .map(m => ({ id: m.id, ts: m.ts, day: m.day, text: str(m.text), photos: ids(m.photos), ...(songOf(m.song) && { song: songOf(m.song) }), ...(Array.isArray(m.links) && { links: m.links.map(linkOf).filter(Boolean) }), created: num(m.created) || m.ts, upd: num(m.upd) }));
   const newDays = (data.days || []).filter(d => isDay(d.day) && !(days.get(d.day)?.upd >= d.upd))
     .map(d => ({ day: d.day, title: str(d.title), quote: str(d.quote), body: typeof d.body === 'string' ? d.body : null, bodyAt: num(d.bodyAt), cover: isId(d.cover) ? d.cover : null, hidden: ids(d.hidden), upd: num(d.upd) }));
 

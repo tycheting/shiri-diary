@@ -51,7 +51,10 @@ function dismiss(d) {
 }
 function present(d) {
   d.classList.remove('closing'); d.style.transform = '';
-  if (!d.open) d.showModal();
+  if (d.open) return;
+  // 先收起鍵盤，否則對話框關掉時焦點會回到輸入框，鍵盤又自己彈出來。選歌例外：選完要接著打字
+  if (d.id !== 'songs' && document.activeElement?.matches('input, textarea')) document.activeElement.blur();
+  d.showModal();
 }
 for (const d of document.querySelectorAll('dialog')) {
   d.addEventListener('cancel', e => { if (e.target === d) { e.preventDefault(); dismiss(d); } });
@@ -142,6 +145,8 @@ function toast(text, action, fn) {
   clearTimeout(toastTimer);
   t.replaceChildren(text, action ? h('button', { onclick: () => { t.hidePopover(); fn(); } }, action) : '');
   if (t.matches(':popover-open')) t.hidePopover(); // 重新開啟才會疊在最上層的對話框之上
+  // 聊天時浮在輸入列（含等待送出的照片、歌曲）上方，不蓋住它
+  t.style.setProperty('--lift', tab === 'chat' && !document.querySelector('dialog[open]:not(.closing)') ? `${$('#composer').offsetHeight + 6}px` : 'calc(84px + var(--bottom))');
   t.showPopover();
   toastTimer = setTimeout(() => t.hidePopover(), action ? 6000 : 2600);
 }
@@ -177,7 +182,7 @@ $('#tab-chat').onclick = () => show('chat');
 $('#tab-log').onclick = () => show('log');
 function refresh() {
   tab === 'chat' ? renderChat() : renderLog();
-  if ($('#day').open) renderDay();
+  if ($('#day').open && !$('#day').contains(document.activeElement?.closest('textarea'))) renderDay(); // 正在寫的時候不重畫，免得游標跑掉
 }
 
 /* ---------- 歌曲卡片與試聽 ---------- */
@@ -233,6 +238,40 @@ function songCard(song, { onpick, cls = '' } = {}) {
 }
 const songOf = m => hold(songCard(m.song), () => msgMenu(m)); // 記錄與日記頁：長按跳選單
 
+/* ---------- 連結卡片 ---------- */
+const hostOf = url => new URL(url).hostname.replace(/^www\./, '');
+function linkCard(l) {
+  const n = parseInt(l.color.slice(1), 16), light = !l.color || ((n >> 16) * .299 + (n >> 8 & 255) * .587 + (n & 255) * .114) > 150;
+  const wait = !l.done && l.tries < 3 && !failed.has(l.url) && navigator.onLine && prefs.get('links') === 'on';
+  return h('a.link' + (l.color ? '.tone' : '') + (light ? '' : '.deep'), { href: l.url, target: '_blank', rel: 'noopener noreferrer', draggable: false, style: l.color ? `--c:${l.color}` : null },
+    h('span', {}, h('b', {}, l.title || hostOf(l.url)), (l.desc || wait) && h('small', {}, l.desc || '讀取中…'), l.title && h('small', {}, hostOf(l.url))),
+    l.image ? pic(l.image) : h('i', {}, icon('link')));
+}
+/** 把還沒讀到標題的連結補齊，一次一個。失敗的下次開啟再試，最多三次。 */
+let filling = false;
+const tried = new Set(), failed = new Set(); // 這次開啟期間試過的、失敗的
+async function fillLinks() {
+  if (filling || !navigator.onLine || prefs.get('links') !== 'on') return;
+  filling = true;
+  try {
+    for (;;) {
+      const url = S.sorted().reverse().flatMap(m => m.links || []).find(l => !l.done && l.tries < 3 && !tried.has(l.url))?.url;
+      if (!url) break;
+      tried.add(url);
+      const got = await S.lookLink(url).catch(() => null);
+      if (!got) failed.add(url);
+      if (!got && !navigator.onLine) break;
+      // 等待期間訊息可能被改過或刪掉，所以重新找一次再寫入
+      for (const m of S.sorted().filter(m => m.links?.some(l => l.url === url && !l.done))) {
+        await S.saveMsg({ ...m, links: m.links.map(l => l.url !== url || l.done ? l : got ? got.link : { ...l, tries: l.tries + 1 }) }, got?.photo ? [got.photo] : []);
+      }
+      refresh();
+    }
+  } catch (e) { console.error(e); }
+  filling = false;
+}
+addEventListener('online', () => { tried.clear(); failed.clear(); fillLinks(); });
+
 /* ---------- 選歌 ---------- */
 let picked = null; // { song, cover: Promise }，等著跟下一則訊息一起送出
 function attachSong(song) {
@@ -279,7 +318,7 @@ $('#songs').addEventListener('close', stopSong);
 /* ---------- 聊天 ---------- */
 const PROMPTS = ['今天過得怎麼樣？', '現在在做什麼？', '今天吃了什麼？', '有什麼想記下來的嗎？', '今天遇到了誰？', '剛剛在想什麼？', '今天有什麼小事？'];
 const PAGE = 120;
-let limit = PAGE, backfill = null, tray = [];
+let limit = PAGE, backfill = null, tray = [], linked = []; // tray、linked：等著送出的照片和連結
 
 function renderChat(toBottom = false) {
   const feed = $('#feed'), all = S.sorted(), list = all.slice(-limit);
@@ -296,6 +335,7 @@ function renderChat(toBottom = false) {
     out.push(h('div.msg' + (m.id === editing?.m.id ? '.editing' : ''), { 'data-id': m.id }, h('time', {}, clock(m.ts)), hold(h('div.stack', {},
       m.photos.length > 0 && shots(m.photos, p => h('button', { 'aria-label': '看照片', onclick: () => view(p, m.photos.map(x => [x, m])) }, pic(p)), { caps: [190, 120, 94, 70] }),
       m.song && songCard(m.song, { cls: '.mine' }),
+      ...(m.links || []).map(linkCard),
       m.text && h('button.bubble', { 'aria-haspopup': 'dialog', onclick: e => { if (e.detail === 0) msgMenu(m); /* 鍵盤操作 */ } }, m.text)), () => msgMenu(m))));
   }
   feed.replaceChildren(...out);
@@ -331,8 +371,9 @@ function msgMenu(m) {
     option('改時間', () => editTime(m)),
     m.text && option('設為當天摘句', () => S.saveDay(m.day, { quote: m.text }).then(() => { refresh(); toast('已設為摘句'); }).catch(fail)),
     m.text && option('複製文字', () => navigator.clipboard.writeText(m.text).then(() => toast('已複製'), fail)),
+    m.links?.length > 0 && option('複製連結', () => navigator.clipboard.writeText(m.links.map(l => l.url).join('\n')).then(() => toast('已複製連結'), fail)),
     option('看這天的日記', () => openDay(m.day)),
-    m.song && (m.text || m.photos.length > 0) && option('移除歌曲', () => { const { song, ...rest } = m; S.saveMsg(rest).then(() => { endEdit(m); refresh(); toast('已移除歌曲', '復原', () => S.saveMsg(m).then(refresh, fail)); }).catch(fail); }, '.danger'),
+    m.song && (m.text || m.photos.length > 0 || m.links?.length > 0) && option('移除歌曲', () => { const { song, ...rest } = m; S.saveMsg(rest).then(() => { endEdit(m); refresh(); toast('已移除歌曲', '復原', () => S.saveMsg(m).then(refresh, fail)); }).catch(fail); }, '.danger'),
     option('刪除', () => removeMsg(m), '.danger'));
 }
 async function removeMsg(m) {
@@ -358,14 +399,15 @@ let editing = null; // { m, stash }
 function editMsg(m) {
   if (busy) return toast('等目前的內容處理完再編輯');
   document.querySelectorAll('dialog[open]').forEach(d => d.close()); // 不等動畫，鍵盤才能直接打開
-  const stash = editing ? editing.stash : { text: input.value, tray, picked };
+  const stash = editing ? editing.stash : { text: input.value, tray, picked, linked };
   editing = { m, stash };
   input.value = m.text;
   tray = m.photos.map(id => ({ id, kept: true }));
+  linked = [...m.links || []];
   picked = m.song ? { song: m.song, cover: Promise.resolve(m.song.cover ? { id: m.song.cover, kept: true } : null) } : null;
   const all = S.sorted(), at = all.findIndex(x => x.id === m.id);
   limit = Math.max(limit, all.length - at + 10);
-  $('#editing small').textContent = m.text.replace(/\s+/g, ' ').slice(0, 80) || (m.photos.length ? `${m.photos.length} 張照片` : m.song?.name || '');
+  $('#editing small').textContent = m.text.replace(/\s+/g, ' ').slice(0, 80) || (m.photos.length ? `${m.photos.length} 張照片` : m.song?.name || m.links?.[0]?.title || m.links?.[0]?.url || '');
   if (tab !== 'chat') show('chat');
   paintEdit();
   input.focus({ preventScroll: true }); input.setSelectionRange(input.value.length, input.value.length);
@@ -374,7 +416,7 @@ function editMsg(m) {
 /** 結束編輯。給了 m 就只在正好編輯那則時結束（例如它被刪除或從別處改過）。 */
 function endEdit(m) {
   if (!editing || (m && editing.m.id !== m.id)) return;
-  ({ text: input.value, tray, picked } = editing.stash);
+  ({ text: input.value, tray, picked, linked } = editing.stash);
   editing = null; paintEdit();
 }
 function paintEdit() {
@@ -397,9 +439,22 @@ let busy = false;
 const DRAFT = 'shiri-draft';
 function syncComposer() {
   grow(input);
-  $('#btn-send').disabled = busy || (!input.value.trim() && !tray.length && !picked);
+  $('#btn-send').disabled = busy || (!input.value.trim() && !tray.length && !picked && !linked.length);
 }
-input.oninput = () => { if (!editing) localStorage.setItem(DRAFT, input.value); syncComposer(); };
+function keepDraft() { if (!editing) localStorage.setItem(DRAFT, [input.value, ...linked.map(l => l.url)].filter(Boolean).join('\n')); }
+input.oninput = () => { keepDraft(); syncComposer(); };
+/** 把輸入框裡的網址收成卡片，文字裡不留網址。 */
+function takeLinks() {
+  const { text, urls } = S.findLinks(input.value);
+  if (!urls.length) return;
+  input.value = text;
+  for (const url of urls) if (!linked.some(l => l.url === url)) {
+    linked = [...linked, S.newLink(url)];
+    if (navigator.onLine && prefs.get('links') === 'on') S.lookLink(url).then(() => { if (linked.some(l => l.url === url)) renderTray(); }, () => {});
+  }
+  keepDraft(); renderTray(); syncComposer();
+}
+input.addEventListener('paste', () => setTimeout(takeLinks));
 input.onkeydown = e => {
   if (e.key === 'Escape' && editing && !e.isComposing) return endEdit();
   // 電腦上 Enter 送出；手機上 Enter 換行。注音、拼音選字中的 Enter 不算
@@ -409,8 +464,10 @@ input.onkeydown = e => {
 };
 $('#composer').onsubmit = async e => {
   e.preventDefault();
-  const text = input.value.trim(), photos = tray, choice = picked, ed = editing;
-  if (busy || (!text && !photos.length && !choice)) return;
+  if (busy) return;
+  takeLinks();
+  const text = input.value.trim(), waiting = linked, photos = tray, choice = picked, ed = editing;
+  if (!text && !photos.length && !choice && !waiting.length) return;
   busy = true; syncComposer();
   const ts = backfill ? S.tsOnDay(backfill) : Date.now();
   try {
@@ -418,31 +475,40 @@ $('#composer').onsubmit = async e => {
     const cover = choice && await Promise.race([choice.cover, new Promise(r => setTimeout(r, 5000, null))]);
     const added = photos.filter(p => !p.kept);
     if (cover && !cover.kept) added.push(cover);
+    // 已經讀好的直接帶上標題和縮圖，還沒好的先送出，讀到再補
+    const links = waiting.map(l => { const got = !l.done && S.linkReady(l.url); if (got?.photo) added.push(got.photo); return got ? got.link : l; });
     if (ed) {
       // 時間、日期、建立時間都照舊
-      const { song, ...rest } = ed.m;
-      await S.saveMsg({ ...rest, text, photos: photos.map(p => p.id), ...(choice && { song: { ...choice.song, cover: cover?.id || null } }) }, added);
+      const { song, links: old, ...rest } = ed.m;
+      await S.saveMsg({ ...rest, text, photos: photos.map(p => p.id), ...(choice && { song: { ...choice.song, cover: cover?.id || null } }), ...(links.length && { links }) }, added);
       if (editing === ed) endEdit();
-      busy = false; syncComposer();
-      return renderChat();
+      busy = false; syncComposer(); renderChat();
+      return void fillLinks();
     }
     await S.saveMsg({
       id: S.uid(), ts, day: backfill || S.dayOfTs(ts), text, photos: photos.map(p => p.id),
-      ...(choice && { song: { ...choice.song, cover: cover?.id || null } }), created: Date.now(),
+      ...(choice && { song: { ...choice.song, cover: cover?.id || null } }), ...(links.length && { links }), created: Date.now(),
     }, added);
     if (picked === choice) picked = null;
-    if (input.value.trim() === text) { input.value = ''; localStorage.removeItem(DRAFT); }
-    tray = tray.filter(p => !photos.includes(p)); renderTray();
+    if (input.value.trim() === text) input.value = '';
+    tray = tray.filter(p => !photos.includes(p)); linked = linked.filter(l => !waiting.includes(l)); keepDraft(); renderTray();
     const back = backfill;
     renderChat(!back);
     if (!back) $('#feed').lastElementChild?.classList.add('new');
     if (back) toast(`已補到${dayLabel(back)}`);
     navigator.storage?.persist?.();
+    fillLinks();
   } catch (err) { fail(err); }
   busy = false; syncComposer();
 };
 $('#btn-send').addEventListener('pointerdown', e => e.preventDefault()); // 送出後鍵盤不收起
-$('#btn-photo').onclick = () => $('#file').click();
+// iOS 的照片選單會貼著檔案欄位出現。鍵盤開著時欄位在畫面中間，收起鍵盤後選單就留在半空中，
+// 所以先收鍵盤，等版面回到底部再打開。要在一秒內，系統才承認是使用者點的
+$('#btn-photo').onclick = () => {
+  if (document.activeElement !== input || !matchMedia('(pointer: coarse)').matches) return $('#file').click();
+  input.blur();
+  setTimeout(() => $('#file').click(), 420);
+};
 $('#file').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
   busy = true; syncComposer();
@@ -455,14 +521,19 @@ $('#file').onchange = async e => {
 let trayUrls = [];
 function renderTray() {
   trayUrls.forEach(URL.revokeObjectURL); trayUrls = [];
-  $('#tray').hidden = !tray.length && !picked;
+  $('#tray').hidden = !tray.length && !picked && !linked.length;
   $('#tray').replaceChildren(...tray.map(p => {
     const src = p.kept ? '' : URL.createObjectURL(new Blob([p.thumb], { type: p.type }));
     if (src) trayUrls.push(src);
     return h('div', {}, p.kept ? pic(p.id, 'thumb', '訊息裡的照片') : h('img', { src, alt: '待送出的照片' }),
       h('button.icon.small', { 'aria-label': '移除照片', onclick: () => { tray = tray.filter(x => x !== p); renderTray(); syncComposer(); } }, icon('x')));
   }), ...picked ? [h('div.chip', {}, songArt(picked.song), h('p', {}, h('b', {}, picked.song.name), h('small', {}, picked.song.artist)),
-    h('button.icon.small', { 'aria-label': '移除歌曲', onclick: () => { picked = null; renderTray(); syncComposer(); } }, icon('x')))] : []);
+    h('button.icon.small', { 'aria-label': '移除歌曲', onclick: () => { picked = null; renderTray(); syncComposer(); } }, icon('x')))] : [], ...linked.map(l => {
+    const got = S.linkReady(l.url), x = l.done ? l : got?.link || l;
+    const img = x.image && (l.done ? pic(x.image) : h('img', { src: trayUrls[trayUrls.push(URL.createObjectURL(new Blob([got.photo.thumb], { type: got.photo.type }))) - 1], alt: '' }));
+    return h('div.chip', {}, img || h('i', {}, icon('link')), h('p', {}, h('b', {}, x.title || hostOf(x.url)), h('small', {}, hostOf(x.url))),
+      h('button.icon.small', { 'aria-label': '移除連結', onclick: () => { linked = linked.filter(o => o !== l); keepDraft(); renderTray(); syncComposer(); } }, icon('x')));
+  }));
 }
 function setBackfill(day) {
   backfill = day && day !== S.today() ? day : null;
@@ -623,8 +694,9 @@ const hhmm = ts => { const d = new Date(ts); return [d.getHours(), d.getMinutes(
 /** 補寫的訊息存的是「補寫當下的鐘點」，不是事情發生的時間；使用者改過時間後就不算 */
 const lateNote = m => { const gap = m.created - m.ts; return gap > 43200000 && gap % 86400000 < 60000; };
 /**
- * 把一天的訊息分段，回傳 [標籤, 訊息[]]。相隔不到 10 分鐘的訊息算同一次；
- * 同一個時段寫了 3 次以上，整天就改用「時:分」。
+ * 把一天的訊息排成一則一則，回傳 [標籤, 訊息]；和前一則同一段時，標籤是空的。
+ * 整天都在同一個時段就不標時間。相隔不到 10 分鐘的訊息算同一次；
+ * 有兩個以上時段、而且某個時段寫了 3 次以上，整天就改用「時:分」。
  */
 function parts(list) {
   const runs = [], late = list.filter(lateNote);
@@ -635,9 +707,10 @@ function parts(list) {
   }
   const by = Map.groupBy ? Map.groupBy(runs, x => period(x[0].ts)) : runs.reduce((map, x) => map.set(period(x[0].ts), [...map.get(period(x[0].ts)) || [], x]), new Map());
   const fine = [...by.values()].some(x => x.length >= 3);
-  const out = fine ? runs.map(x => [hhmm(x[0].ts), x]) : [...by].map(([k, x]) => [k, x.flat()]);
-  if (late.length) out.push(['補記', late]);
-  return out;
+  const groups = fine ? runs.map(x => [hhmm(x[0].ts), x]) : [...by].map(([k, x]) => [k, x.flat()]);
+  if (late.length) groups.push(['補記', late]);
+  const single = by.size + (late.length ? 1 : 0) < 2;
+  return groups.flatMap(([label, x]) => x.map((m, i) => [single || i ? '' : label, m]));
 }
 function card(e) {
   const tidy = t => t.replace(/\n{2,}/g, '\n').trim(), quote = tidy(e.quote);
@@ -651,21 +724,23 @@ function card(e) {
     marked = true;
     return [text.slice(0, at), h('mark', {}, quote), text.slice(at + quote.length)];
   };
-  const part = (id, label, text, photos, songs) => (text || photos.length > 0 || songs.length > 0) && h('div.part' + (text ? '' : '.bare'), { id },
-    open(label && h('span.when', {}, label), text && h('p.body', {}, ...words(text))),
+  const part = (id, label, text, photos, songs, links) => (text || photos.length > 0 || songs.length > 0 || links.length > 0) && h('div.part' + (text ? '' : '.bare') + (label ? '' : '.cont'), { id },
+    (label || text) && open(label && h('span.when', {}, label), text && h('p.body', {}, ...words(text))),
     photos.length > 0 && strip(photos, photo, photos.length === 1 ? 130 : 150),
-    songs.length > 0 && h('div.songs', {}, songs.map(songOf)));
+    songs.length > 0 && h('div.songs', {}, songs.map(songOf)),
+    links.length > 0 && h('div.urls', {}, links));
   const songsIn = list => list.filter(m => m.song);
   const body = e.custom // 自己改寫過的內文沒有時間，整篇顯示
-    ? [part('p' + e.day, '', tidy(e.body), e.photos, songsIn(e.list))]
-    : parts(e.list).map(([label, list]) => part('p' + list[0].id, label, tidy(list.map(m => m.text).filter(Boolean).join('\n')), list.flatMap(m => m.photos).filter(p => !e.hidden.has(p)), songsIn(list)));
+    ? [part('p' + e.day, '', tidy(e.body), e.photos, songsIn(e.list), linksIn(e.list))]
+    : parts(e.list).map(([label, m]) => part('p' + m.id, label, tidy(m.text), m.photos.filter(p => !e.hidden.has(p)), songsIn([m]), linksIn([m])));
   const title = tidy(e.title) || quote;
-  const sum = [e.list.length && `${e.list.length} 則`, e.photos.length && `${e.photos.length} 張照片`, e.songs.length && `${e.songs.length} 首歌`].filter(Boolean).join(' · ');
+  const sum = [e.list.length && `${e.list.length} 則`, e.photos.length && `${e.photos.length} 張照片`, e.songs.length && `${e.songs.length} 首歌`, e.links.length && `${e.links.length} 個連結`].filter(Boolean).join(' · ');
   return h('div.card', { id: 'c' + e.day },
     open(h('header', {}, dateMark(e.day), h('h2' + (title ? '' : '.sum'), {}, title || sum), icon('right')),
       quote && !marked && quote !== title && h('p.quote', {}, quote)),
     ...body.filter(Boolean));
 }
+const linksIn = list => list.flatMap(m => (m.links || []).map(l => hold(linkCard(l), () => msgMenu(m))));
 const songList = e => e.songs.length > 0 && h('div.songs', {}, e.list.filter(m => m.song).map(m => songOf(m)));
 function musicCard(e) {
   const [first, ...rest] = e.list.filter(m => m.song);
@@ -682,8 +757,8 @@ function blank(k) {
   return h('div.card.blank', { id: 'c' + k },
     h('header', {}, dateMark(k), h('h2', {}, now ? '今天還沒有紀錄' : '這天沒有紀錄')),
     h('div.words', {}, h('p.body', {}, now ? '傳一則訊息，就會排進這裡' : '想起什麼，隨時可以補上'),
-      h('div.acts', {}, h('button.go', { onclick: () => writeFor(k) }, h('span', {}, icon('pen')), now ? '寫一則' : '補寫'),
-        now && h('button', { onclick: pickPast }, '＋ 補寫過去的日子'))));
+      h('div.acts', {}, now ? h('button', { onclick: pickPast }, '＋ 補寫過去的日子')
+        : h('button.go', { onclick: () => writeFor(k) }, h('span', {}, icon('pen')), '補寫'))));
 }
 function pickPast() {
   const max = S.addDays(S.today(), -1), date = h('input', { type: 'date', max });
@@ -732,6 +807,7 @@ function renderDay() {
       e.all.length > 0 && h('div.album', {}, strip(e.all, p => h('button' + (e.hidden.has(p) ? '.off' : ''), { 'aria-label': '看照片', onclick: () => view(p, e.all.map(x => [x, e.list.find(m => m.photos.includes(x))])) },
         pic(p), e.hidden.has(p) ? h('span', {}, '已隱藏') : p === e.cover && h('span', {}, '封面')), 210)),
       songList(e),
+      e.links.length > 0 && h('div.urls', {}, linksIn(e.list)),
       h('div.links', {}, reset)));
   if (dlg.open) { grow(title); grow(body); dlg.scrollTop = top; }
 }
@@ -779,7 +855,7 @@ $('#viewer').addEventListener('keydown', e => { if (e.key === 'ArrowRight') flip
 $('#viewer').addEventListener('close', () => { S.releaseFull(viewing); viewing = null; });
 async function removePhoto(id, m) {
   const photos = m.photos.filter(p => p !== id);
-  if (!photos.length && !m.text && !m.song) return removeMsg(m);
+  if (!photos.length && !m.text && !m.song && !m.links?.length) return removeMsg(m);
   try { await S.saveMsg({ ...m, photos }); endEdit(m); refresh(); toast('已刪除照片', '復原', () => S.saveMsg(m).then(refresh, fail)); } catch (e) { fail(e); }
 }
 
@@ -793,7 +869,7 @@ $('#btn-search').onclick = () => {
     if (!words.length) return out.replaceChildren();
     const hits = [];
     for (const e of all) {
-      const texts = [e.title, e.quote, e.body, ...e.list.map(m => m.text), ...e.songs.map(x => `${x.name}　${x.artist}`)].filter(Boolean);
+      const texts = [e.title, e.quote, e.body, ...e.list.map(m => m.text), ...e.songs.map(x => `${x.name}　${x.artist}`), ...e.links.map(x => [x.title, hostOf(x.url), x.desc].filter(Boolean).join('　'))].filter(Boolean);
       const joined = texts.join('\n').toLowerCase();
       if (words.every(w => joined.includes(w))) hits.push([e, texts.find(t => t.toLowerCase().includes(words[0]))]);
     }
@@ -912,6 +988,9 @@ $('#btn-settings').onclick = async () => {
         row('粗細', null, segment('粗細', 'weight', [['normal', '正常'], ['bold', '粗體']])),
         row('大小', null, segment('大小', 'size', [['s', '小'], ['m', '標準'], ['l', '大']])),
         h('div.sample', { 'aria-hidden': 'true' }, h('b', {}, '傍晚的風很舒服'), h('p', {}, '多繞了一條沒走過的巷子，發現一間還亮著燈的書店。'))),
+      h('h2', {}, '連結'),
+      h('div.group', {}, row('顯示標題和縮圖', h('small', {}, '關掉後，網址不會送出去'), segment('顯示連結的標題和縮圖', 'links', [['on', '開'], ['off', '關']], v => { if (v === 'on') { tried.clear(); failed.clear(); fillLinks(); } }))),
+      h('p.fine', {}, '開著時，貼上的網址會送到 Jina（r.jina.ai）讀取標題，縮圖經由 wsrv.nl 下載。日記的文字和照片不會送出。'),
       h('h2', {}, '資料'),
       h('div.group', {}, row('換日時間', h('small', {}, '在這之前寫的內容，算在前一天'), h('span', {}, '凌晨 4:00')), row('已使用空間', null, used)),
       h('p.fine', {}, '日記只存在這台裝置裡，不會上傳。刪除主畫面的 app 或清除網站資料，日記會一起消失，請記得備份。')));
@@ -932,11 +1011,12 @@ function fit() {
   tallest = Math.max(tallest, innerHeight, vv.height);
   const kb = tallest - vv.height > 120 && !!document.activeElement?.matches('input, textarea');
   document.documentElement.style.setProperty('--vh', vv.height + 'px');
+  document.documentElement.style.setProperty('--vt', vv.offsetTop + 'px');
   document.documentElement.classList.toggle('keyboard', kb);
   $('#app').style.top = vv.offsetTop + 'px';
   if (tab === 'chat' && document.activeElement === input) follow();
 }
-if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', () => { $('#app').style.top = vv.offsetTop + 'px'; }); document.addEventListener('focusin', fit); document.addEventListener('focusout', () => setTimeout(fit)); fit(); }
+if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', () => { $('#app').style.top = vv.offsetTop + 'px'; document.documentElement.style.setProperty('--vt', vv.offsetTop + 'px'); }); document.addEventListener('focusin', fit); document.addEventListener('focusout', () => setTimeout(fit)); fit(); }
 
 let seen = S.today();
 document.addEventListener('visibilitychange', () => {
@@ -946,7 +1026,7 @@ document.addEventListener('visibilitychange', () => {
 try {
   await S.init();
   input.value = localStorage.getItem(DRAFT) || '';
-  show('chat'); syncComposer();
+  show('chat'); takeLinks(); syncComposer(); fillLinks();
   if (prefs.get('font') === 'serif') fetchFont().catch(() => {});
 } catch (e) {
   console.error(e);
