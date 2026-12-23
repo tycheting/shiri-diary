@@ -5,7 +5,7 @@
 //        links [{ url, title, desc, site, image:photoId|null, color, done, tries }]
 // days   { day, title, quote, body, bodyAt, cover, hidden:[photoId], upd }
 //        body 為 null 代表自動由訊息整理；bodyAt 是使用者改寫內文的時間
-//        deco { photos:{ photoId:{x,y,w,r} }, stickers:[{k,id,x,y,w,r}] }：日記本裡拖曳過的位置，x、y 是中心點，都以頁寬為 1
+//        deco { photos:{ photoId:{x,y,w,r} }, slips:{ 歌曲或連結代號:{x,y,w,r} }, off:[ 拿掉的代號 ], stickers:[{k,id,x,y,w,r}] }：日記本裡拖曳過的位置，x、y 是中心點，都以頁寬為 1
 // stickers { id, created }：貼紙盒，圖檔在 photos；fonts { id:'n'|'b', data }：使用者匯入的字體，不進備份
 // photos { id, type, w, h, full:ArrayBuffer, thumb:ArrayBuffer }
 
@@ -399,8 +399,8 @@ const linkOf = x => x && linkUrl(str(x.url)) ? { ...newLink(linkUrl(x.url)), tit
 const spot = x => x && [x.x, x.y, x.w, x.r].every(Number.isFinite) ? { x: x.x, y: x.y, w: Math.min(1.2, Math.max(.05, x.w)), r: x.r } : null;
 function decoOf(x) {
   if (!x || typeof x !== 'object') return null;
-  const photos = Object.fromEntries(Object.entries(x.photos || {}).filter(([k, v]) => isId(k) && spot(v)).map(([k, v]) => [k, spot(v)]));
-  return { photos, stickers: (Array.isArray(x.stickers) ? x.stickers : []).filter(s => isId(s?.k) && isId(s.id) && spot(s)).map(s => ({ k: s.k, id: s.id, ...spot(s) })) };
+  const spots = o => Object.fromEntries(Object.entries(o || {}).filter(([k, v]) => isId(k) && spot(v)).map(([k, v]) => [k, spot(v)]));
+  return { photos: spots(x.photos), slips: spots(x.slips), off: ids(x.off), stickers: (Array.isArray(x.stickers) ? x.stickers : []).filter(s => isId(s?.k) && isId(s.id) && spot(s)).map(s => ({ k: s.k, id: s.id, ...spot(s) })) };
 }
 
 /** 合併匯入：不會刪除現有內容；同一筆資料保留較新的版本。 */

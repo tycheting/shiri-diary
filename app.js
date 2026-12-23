@@ -903,24 +903,40 @@ function openBook(day) {
   grain(); present(dlg); reading(true);
   renderBook(true);
   keepHand();
-  if (!localStorage.getItem('shiri-book-hint')) { localStorage.setItem('shiri-book-hint', '1'); setTimeout(() => dlg.open && toast('左右滑翻頁，長按照片移動、長按文字編輯'), 900); }
+  if (!localStorage.getItem('shiri-book-hint')) { localStorage.setItem('shiri-book-hint', '1'); setTimeout(() => dlg.open && toast('左右滑翻頁，長按照片或歌曲移動、長按文字編輯'), 900); }
+}
+/** 抹勻的雜點，四邊接得起來。rx、ry 是左右、上下抹開的半徑；回傳值平均是 0、標準差是 1。 */
+function noise(W, H, rx, ry) {
+  let v = Float32Array.from({ length: W * H }, Math.random);
+  for (const [r, across] of [[rx, 1], [ry, 0], [rx, 1], [ry, 0]]) {
+    if (!r) continue;
+    const o = new Float32Array(v.length);
+    for (let i = 0; i < o.length; i++) { const x = i % W, y = i / W | 0; for (let k = -r; k <= r; k++) o[i] += across ? v[y * W + (x + k + W) % W] : v[(y + k + H) % H * W + x]; }
+    v = o;
+  }
+  const mean = v.reduce((t, x) => t + x, 0) / v.length, dev = Math.sqrt(v.reduce((t, x) => t + (x - mean) ** 2, 0) / v.length);
+  return v.map(x => (x - mean) / dev);
+}
+/** 紙膠帶的紋路：牛皮紙是橫向的纖維，其他顏色是和紙的斑駁。只畫明暗，顏色由 --tape 決定。 */
+function tapeGrain() {
+  const W = 240, H = 96;
+  for (const [name, layers, dark, light] of [['--streak', [[22, 0, 1], [9, 1, .7], [3, 3, .35]], .13, .11], ['--washi', [[5, 4, 1], [2, 1, .75], [14, 1, .45]], .09, .13]]) {
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'), d = g.createImageData(W, H), sum = new Float32Array(W * H);
+    for (const [rx, ry, amp] of layers) noise(W, H, rx, ry).forEach((v, i) => { sum[i] += v * amp; });
+    sum.forEach((s, i) => { d.data.set(s > 0 ? [255, 252, 244, Math.min(110, s * light * 255)] : [70, 45, 25, Math.min(110, -s * dark * 255)], i * 4); });
+    g.putImageData(d, 0, 0);
+    document.documentElement.style.setProperty(name, `url(${c.toDataURL()})`);
+  }
 }
 /** 紙質感（畫成最明顯的樣子，深淺由樣式的 --g 決定）：做一小塊凹凸的紙面，從左上打光，再撒幾根很淡的纖維。四邊接得起來，可以一直重複。 */
 function grain() {
   if (grain.done) return; grain.done = true;
+  tapeGrain();
   const N = 512, c = document.createElement('canvas'); c.width = c.height = N;
   const g = c.getContext('2d'), d = g.createImageData(N, N), H = new Float32Array(N * N);
   // 一層細的、一層粗的雜點，各自抹勻成柔和的起伏
-  for (const [r, amp] of [[1, 1], [3, .9]]) {
-    let v = Float32Array.from(H, Math.random);
-    for (const step of [1, N, 1, N]) {
-      const o = new Float32Array(N * N);
-      for (let i = 0; i < o.length; i++) { const x = i % N, y = i / N | 0; for (let k = -r; k <= r; k++) o[i] += step === 1 ? v[y * N + (x + k + N) % N] : v[(y + k + N) % N * N + x]; o[i] /= r * 2 + 1; }
-      v = o;
-    }
-    const dev = Math.sqrt(v.reduce((t, x) => t + (x - .5) ** 2, 0) / v.length);
-    for (let i = 0; i < v.length; i++) H[i] += (v[i] - .5) / dev * amp;
-  }
+  for (const [r, amp] of [[1, 1], [3, .9]]) noise(N, N, r, r).forEach((v, i) => { H[i] += v * amp; });
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const s = H[y * N + x] - H[(y + 1) % N * N + (x + 1) % N], i = (y * N + x) * 4;
     d.data[i] = d.data[i + 1] = d.data[i + 2] = s > 0 ? 255 : 60; d.data[i + 3] = Math.min(50, Math.abs(s) * (s > 0 ? 38 : 14.5));
@@ -976,8 +992,11 @@ function tokens(runs) {
 }
 function makeLeaf(day) {
   const e = S.entryOf(day), d = S.dateOf(day), quote = tidy(e.quote), title = tidy(e.title), mark = marker(quote), list = pieces(e), after = prefs.get('place') === 'after';
-  const silent = x => after && !x.text && !x.songs.length && !x.links.length; // 照片放在文後時，只有照片的那一則不用寫時段
-  const deco = { photos: { ...e.deco.photos }, stickers: (e.deco.stickers || []).map(x => ({ ...x })) };
+  const silent = x => bare(x) || after && !x.text && !slipsOf(x).some(([k]) => showing(k)); // 照片放在文後時，只有照片的那一則不用寫時段
+  const deco = { photos: { ...e.deco.photos }, slips: { ...e.deco.slips }, off: [...e.deco.off || []], stickers: (e.deco.stickers || []).map(x => ({ ...x })) };
+  /** 歌曲和連結：[代號, 建立元素, 是不是連結]。 */
+  const slipsOf = x => [...x.songs.map(m => [m.id + 's', () => songCard(m.song), false]), ...x.links.flatMap(m => m.links.map((l, i) => [m.id + 'l' + i, () => linkCard(l), true]))];
+  const showing = k => !deco.off.includes(k), bare = x => !x.text && !x.photos.some(showing) && !slipsOf(x).some(([k]) => showing(k)); // 全部拿掉了
   const paper = h('div.paper'), scroll = h('div.turnable', {}, paper), el = h('div.leaf', {}, scroll, h('i.shade'));
   $('#book .stage').append(el);
   const cs = getComputedStyle(paper), W = paper.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), lh = parseFloat(cs.lineHeight), fs = parseFloat(cs.fontSize);
@@ -995,7 +1014,7 @@ function makeLeaf(day) {
   const print = (p, at) => {
     const kind = at === 'r' || at === 'tr' ? 3 : at === 'l' || at === 'tl' ? 1 : Math.floor(chance(p, 1) * 5), a = Math.round((chance(p, 3) - .5) * 16), tone = prefs.get('tape');
     const hue = n => tone === 'mix' ? ['kraft', 'sky', 'rose', 'mint', 'kraft'][Math.floor(chance(p, 5 + n) * 5)] : null;
-    const bit = (corner, deg, n) => h('i.tape.' + corner, { style: `rotate:${deg}deg`, 'data-tape': hue(n) }), two = at !== 'tl' && at !== 'tr';
+    const bit = (corner, deg, n) => h('i.tape.' + corner, { style: `rotate:${deg}deg;--at:${-Math.round(chance(p, 8 + n) * 80)}px`, 'data-tape': hue(n) }), two = at !== 'tl' && at !== 'tr';
     // 小塊膠帶貼在角上，一半在照片、一半在紙上
     const tapes = tone === 'none' ? [] : kind === 0 ? [bit('top', a / 2, 0)] : kind < 3 ? [bit('tl', -40 + a, 0), ...two ? [bit('br', -42 + a / 2, 1)] : []] : [bit('tr', 40 + a, 0), ...two ? [bit('bl', 42 + a / 2, 1)] : []];
     return h('button.print', { 'aria-label': '看照片，長按可以移動', 'data-photo': p, onclick: () => view(p, photosOf(e)) }, pic(p), ...tapes);
@@ -1020,16 +1039,31 @@ function makeLeaf(day) {
   const wide = (t, prev) => prev && prev.c === t.c ? size(t.c, prev.s + t.s) - size(t.c, prev.s) : size(t.c, t.s);
   const texts = runs.map(tokens);
 
+  const slip = (k, make) => item(k, () => h('div.slip', { 'data-k': k }, make()));
+  /** 沒有放大縮小、也沒有被擠窄時的寬度。 */
+  const natural = (box, link, most) => { Object.assign(box.style, { width: link ? `${most}px` : '', maxWidth: `${most}px`, scale: '', rotate: '' }); return box.offsetWidth; };
+
   function lay() {
+    for (const [k, x] of items) if (deco.off.includes(k)) { x.remove(); items.delete(k); }
     const solid = [], soft = []; // 其他照片要避開 solid；文字兩種都避開
     for (const x of deco.stickers) {
       const b = put(item(x.k, () => h('div.sticker', { 'data-k': x.k, role: 'img', 'aria-label': '貼紙' }, pic(x.id))), x.x * W, x.y * W, x.w * W, x.w * W / S.ratio(x.id), x.r);
       soft.push({ x: b.x + b.w * .05, y: b.y + b.h * .07, w: b.w * .9, h: b.h * .86 });
     }
-    const shown = new Set(list.flatMap(x => x.photos));
+    const shown = new Set(list.flatMap(x => x.photos).filter(showing));
     for (const [p, x] of Object.entries(deco.photos)) if (shown.has(p)) {
       const b = put(item(p, () => print(p, 'both')), x.x * W, x.y * W, x.w * W, x.w * W / S.ratio(p), x.r);
       solid.push({ x: b.x - 11, y: b.y - 4, w: b.w + 22, h: b.h + 8 });
+    }
+    for (const [k, make, link] of list.flatMap(slipsOf)) {
+      const x = deco.slips[k]; if (!x || !showing(k)) continue;
+      // 先照原本的樣子排好，再整個放大縮小，字和封面的比例才不會變
+      const box = slip(k, make), full = natural(box, link, link ? Math.max(200, x.w * W) : W), hgt = box.offsetHeight, s = x.w * W / full;
+      Object.assign(box.style, { width: `${full}px`, maxWidth: 'none', scale: s });
+      const cx = x.x * W, cy = x.y * W; Object.assign(box.style, { left: `${cx - full / 2}px`, top: `${cy - hgt / 2}px`, rotate: `${x.r.toFixed(2)}deg` });
+      box.at = { ...x };
+      const t = Math.abs(x.r * Math.PI / 180), c = Math.abs(Math.cos(t)), n = Math.abs(Math.sin(t)), bw = (full * c + hgt * n) * s, bh = (full * n + hgt * c) * s;
+      solid.push({ x: cx - bw / 2 - 9, y: cy - bh / 2 - 4, w: bw + 18, h: bh + 8 });
     }
     const hits = (list, x, y, w, hgt) => list.filter(b => b.x < x + w && b.x + b.w > x && b.y < y + hgt && b.y + b.h > y);
     /** 從 y 往下找第一個放得下的位置。 */
@@ -1113,15 +1147,15 @@ function makeLeaf(day) {
     };
     list.forEach((x, n) => {
       if (silent(x)) return;
-      const free = after ? [] : x.photos.filter(p => !deco.photos[p]), row = texts[n];
+      const free = after ? [] : x.photos.filter(p => showing(p) && !deco.photos[p]), slips = slipsOf(x).filter(([k]) => showing(k) && !deco.slips[k]), songs = slips.filter(q => !q[2]).length, row = texts[n];
       // 換時段空一行，而且從上一段的照片下面開始，才看得出照片是哪一段的
-      if (n && x.label) y = Math.max(y + lh, snap(floor + 6)); else if (free.length && floor) y = Math.max(y, snap(floor + 4));
+      if (y && x.label) y = Math.max(y + lh, snap(floor + 6)); else if (free.length && floor) y = Math.max(y, snap(floor + 4));
       let songsAt = null;
       const p = free[0], ratio = p && S.ratio(p);
       let beside = null;
       if (free.length === 1 && ratio <= 1.15 && x.text) {
         // 直的照片放在文字旁邊。照片大小配合文字長短，高度差不多才不會空一大塊
-        const extra = x.songs.length * 3;
+        const extra = songs * 3;
         for (const share of [.54, .5, .46, .42, .38]) {
           const w = Math.min(W * share, 320 * ratio), hgt = w / ratio;
           solid.push(side ? { x: 0, y, w: w + 14, h: hgt + 12 } : { x: W - w - 14, y, w: w + 14, h: hgt + 12 });
@@ -1138,26 +1172,26 @@ function makeLeaf(day) {
       const t = flow(row, y);
       write(t.made, n); y = t.y;
       if (!beside && free.length) {
-        songsAt = gallery(free, x.songs.length > 0);
+        songsAt = gallery(free, songs > 0);
       }
       // 歌曲和連結
       let low = y;
-      for (const [key, make] of [...x.songs.map(m => [m.id + 's', () => songCard(m.song)]), ...x.links.flatMap(m => m.links.map((l, i) => [m.id + 'l' + i, () => linkCard(l)]))]) {
-        const box = item(key, () => h('div.slip', {}, make()));
-        box.style.maxWidth = '';
+      for (const [key, make, link] of slips) {
+        const box = slip(key, make);
         // 歌曲可以縮窄（歌名用刪節號），才能跟文字一起待在照片旁邊
-        const link = !!box.querySelector('.link'), full = Math.min(box.offsetWidth, W), hgt = box.offsetHeight, least = link ? full : Math.min(full, 138);
+        const full = natural(box, link, W), hgt = box.offsetHeight, least = link ? full : Math.min(full, 138);
         let gap, top = songsAt !== null && !link ? songsAt : low + 8;
         for (let g = 0; g < 200; g++) { const all = [top, top + hgt / 2, top + hgt - lh + 4].map(room); gap = { x: Math.max(...all.map(q => q.x)), end: Math.min(...all.map(q => q.x + q.w)) }; if (gap.end - gap.x >= least - 1) break; top += lh / 2; }
         const w = Math.min(full, gap.end - gap.x);
         Object.assign(box.style, { left: `${gap.x}px`, top: `${top}px`, maxWidth: `${w}px` });
+        box.at = { x: Math.min(gap.x + full / 2, W - full / 2) / W, y: (top + hgt / 2) / W, w: full / W, r: 0 };
         solid.push({ x: gap.x - 6, y: top - 3, w: w + 12, h: hgt + 6 });
         if (songsAt !== null && !link) songsAt = top + hgt + 6;
         low = Math.max(low, snap(top + hgt + 2));
       }
       y = low;
     });
-    const last = after ? list.flatMap(x => x.photos).filter(p => !deco.photos[p]) : [];
+    const last = after ? list.flatMap(x => x.photos).filter(p => showing(p) && !deco.photos[p]) : [];
     if (last.length) { y = snap(y + (y ? lh * .8 : 0)); gallery(last, false); }
     lines.replaceChildren(...out);
     field.style.height = `${Math.max(y, ...solid.map(b => b.y + b.h), ...soft.map(b => b.y + b.h))}px`;
@@ -1173,19 +1207,20 @@ function makeLeaf(day) {
 }
 
 /* ---------- 拖曳照片和貼紙 ---------- */
-// 貼紙直接拖，照片長按再拖；兩指縮放、旋轉；拖到下面的橫條可以拿掉
+// 貼紙直接拖，照片、歌曲、連結長按再拖；兩指縮放、旋轉；拖到下面可以放回原位或拿掉
 let press = null, grab = null, swallow = false;
-const saveDeco = leaf => S.saveDay(leaf.day, { deco: { photos: { ...leaf.deco.photos }, stickers: leaf.deco.stickers.map(x => ({ ...x })) } }).catch(fail);
+const saveDeco = leaf => S.saveDay(leaf.day, { deco: structuredClone(leaf.deco) }).catch(fail);
+const PLACE = { photo: 'photos', slip: 'slips' };
 function lift(leaf, kind, key, touch) {
   const before = structuredClone(leaf.deco), box = leaf.items.get(key);
   let spot;
-  if (kind === 'photo') spot = leaf.deco.photos[key] ??= { ...box.at };
+  if (PLACE[kind]) spot = leaf.deco[PLACE[kind]][key] ??= { ...box.at };
   else { spot = leaf.deco.stickers.find(x => x.k === key); leaf.deco.stickers = [...leaf.deco.stickers.filter(x => x !== spot), spot]; box.parentNode.append(box); } // 拿起來的疊到最上面
   grab = { leaf, kind, key, spot, box, before, x: touch.clientX, y: touch.clientY, moved: false };
   rebase([touch]);
   box.classList.add('lift');
   $('#book').classList.add('lifting');
-  $('#book .bin').textContent = kind === 'photo' ? '拖到這裡，放回原本的位置' : '拖到這裡，拿掉貼紙';
+  $('#book .bin').replaceChildren(...PLACE[kind] ? [h('span', { 'data-to': 'back' }, '放回原位'), h('span', { 'data-to': 'off' }, '拿掉')] : [h('span', { 'data-to': 'off' }, '拿掉貼紙')]);
   const frame = () => {
     if (!grab) return;
     const s = grab.leaf.scroll, r = s.getBoundingClientRect(), old = s.scrollTop;
@@ -1212,25 +1247,28 @@ function dragTo(t) {
   grab.x = x; grab.y = y; grab.dirty = true;
   if (grab.pinch && t.length > 1) {
     const p = grab.pinch, q = grab.from.spot;
-    grab.spot.w = Math.min(1, Math.max(grab.kind === 'photo' ? .2 : .09, q.w * Math.hypot(t[1].clientX - t[0].clientX, t[1].clientY - t[0].clientY) / p.d));
+    grab.spot.w = Math.min(1, Math.max(grab.kind === 'sticker' ? .09 : .2, q.w * Math.hypot(t[1].clientX - t[0].clientX, t[1].clientY - t[0].clientY) / p.d));
     grab.spot.r = ((q.r + (Math.atan2(t[1].clientY - t[0].clientY, t[1].clientX - t[0].clientX) - p.a) * 180 / Math.PI + 540) % 360) - 180;
     if (Math.abs(grab.spot.r) < 3) grab.spot.r = 0; // 快擺正時自動擺正
     grab.moved = true;
   }
-  const r = $('#book .bin').getBoundingClientRect();
-  $('#book').classList.toggle('over', y > r.top);
+  const bin = $('#book .bin'), low = y > bin.getBoundingClientRect().top, all = [...bin.children];
+  grab.to = low ? all.length > 1 && x < innerWidth / 2 ? 'back' : 'off' : null;
+  for (const b of all) b.classList.toggle('on', b.dataset.to === grab.to);
+  $('#book').classList.toggle('over', low);
 }
 function release(keep = true) {
   const g = grab; if (!g) return;
   if (g.dirty) moveSpot();
   cancelAnimationFrame(g.raf); grab = null;
-  const out = $('#book').classList.contains('over');
   $('#book').classList.remove('lifting', 'over'); g.box.classList.remove('lift');
-  const { leaf } = g, restore = d => { Object.assign(leaf.deco, structuredClone(d)); saveDeco(leaf); if (leaf.isConnected) redraw(leaf); };
+  const { leaf } = g, restore = d => { Object.assign(leaf.deco, structuredClone(d)); saveDeco(leaf).then(() => { if ($('#book').open && book.leaf) renderBook(); }); };
   if (!keep || (!g.moved && !g.fresh)) { Object.assign(leaf.deco, g.before); redraw(leaf); return; }
-  if (out) {
-    if (g.kind === 'photo') delete leaf.deco.photos[g.key]; else leaf.deco.stickers = leaf.deco.stickers.filter(x => x.k !== g.key);
-    if (!g.fresh) toast(g.kind === 'photo' ? '已放回原本的位置' : '已拿掉貼紙', '復原', () => restore(g.before));
+  if (g.to) {
+    const set = PLACE[g.kind];
+    if (set) { delete leaf.deco[set][g.key]; if (g.to === 'off') leaf.deco.off.push(g.key); } else leaf.deco.stickers = leaf.deco.stickers.filter(x => x.k !== g.key);
+    if (!g.fresh) toast(!set ? '已拿掉貼紙' : g.to === 'back' ? '已放回原本的位置' : '已從這頁拿掉，記錄裡還在', '復原', () => restore(g.before));
+    if (set && g.to === 'off') { redraw(leaf); saveDeco(leaf).then(() => { if (book.leaf === leaf && !grab && !book.turn) renderBook(); }); return; }
   }
   redraw(leaf); saveDeco(leaf);
 }
@@ -1253,9 +1291,9 @@ function stick(id, px, py) {
     if (grab) return rebase([...e.touches]);
     clearTimeout(press?.timer); press = null;
     if (e.touches.length !== 1 || book.turn) return;
-    const t = e.touches[0], s = e.target.closest('.sticker'), p = e.target.closest('.print'), lib = e.target.closest('.lib'), text = e.target.closest('.lines > div');
+    const t = e.touches[0], s = e.target.closest('.sticker'), p = e.target.closest('.print'), c = e.target.closest('.slip'), lib = e.target.closest('.lib'), text = e.target.closest('.lines > div');
     if (s) press = { kind: 'sticker', key: s.dataset.k };
-    else if (p) press = { kind: 'photo', key: p.dataset.photo, timer: setTimeout(() => { if (press) lift(book.leaf, 'photo', press.key, press.t); }, 380) };
+    else if (p || c) { const kind = p ? 'photo' : 'slip'; press = { kind: 'photo', key: p ? p.dataset.photo : c.dataset.k, timer: setTimeout(() => { if (press) lift(book.leaf, kind, press.key, press.t); }, 380) }; }
     else if (lib) press = { kind: 'lib', key: lib.dataset.id };
     else if (text) press = { kind: 'photo', timer: setTimeout(() => { // 長按文字：編輯那則訊息
       const from = book.leaf.list[text.dataset.n]?.from || [], m = from.find(x => x.text) || from[0];
@@ -1533,18 +1571,18 @@ function decorate() {
         row('摘句', segment('摘句樣式', 'mark', [['line', h('span.eg-line', {}, '底線')], ['marker', h('span.eg-mark', {}, '螢光筆')]])))],
     photo: () => {
       sayTape();
-      const day = book.leaf?.day, moved = Object.keys(book.leaf?.deco.photos || {}).length > 0;
+      const day = book.leaf?.day, d = book.leaf?.deco, moved = !!d && (Object.keys(d.photos).length + Object.keys(d.slips).length + d.off.length > 0);
       return [h('div.group', {}, row('照片位置', segment('照片位置', 'place', [['among', '穿插文中'], ['after', '放在文後']], again)),
         h('div.line.wide', {}, h('div', {}, h('b', {}, '紙膠帶'), tapeName), segment('紙膠帶', 'tape', TAPES.map(([v, name]) => [v, '', h('i.bit', { 'data-tape': v }), name]), () => { sayTape(); again(); }))),
         h('button.group.reset', { disabled: !moved, onclick: () => {
-          const leaf = book.leaf, old = { ...leaf.deco.photos };
-          const put = photos => { if (book.leaf?.day !== day) return S.saveDay(day, { deco: { photos, stickers: S.entryOf(day).deco.stickers || [] } }); book.leaf.deco.photos = photos; redraw(book.leaf); saveDeco(book.leaf); };
-          put({}); closeSheet(); toast('照片排回原本的位置了', '復原', () => put(old));
-        } }, h('b', {}, '還原這天的照片位置'), h('small', {}, moved ? '移動過或調整過大小的照片會排回原本的位置，貼紙不會動。' : '這天的照片都在原本的位置。'))];
+          const { photos, slips, off } = structuredClone(book.leaf.deco);
+          const put = x => S.saveDay(day, { deco: { stickers: S.entryOf(day).deco.stickers || [], ...x } }).then(() => { if (book.leaf) renderBook(); }, fail);
+          put({ photos: {}, slips: {}, off: [] }); closeSheet(); toast('這天排回原本的樣子了', '復原', () => put({ photos, slips, off }));
+        } }, h('b', {}, '還原這天的排列'), h('small', {}, moved ? '移動、縮放或拿掉的照片、歌曲和連結都會回來，貼紙不會動。' : '這天的照片、歌曲和連結都在原本的位置。'))];
     },
     paper: () => [h('div.group', {}, row('紙色', segment('紙的顏色', 'tone', [['auto', '自動'], ['cream', '米色'], ['white', '白'], ['black', '黑']])),
       row('格線', segment('格線', 'paper', [['dots', '點點'], ['lines', '橫線'], ['plain', '空白']])),
-      row('紙紋', h('label.slide', {}, h('span', {}, '無'), h('input', { type: 'range', min: 0, max: 100, step: 5, value: +prefs.get('grain'), 'aria-label': '紙紋深淺', oninput: e => prefs.set('grain', e.target.value) }), h('span', {}, '明顯'))))],
+      row('紙紋', h('label.slide', {}, h('span', {}, '無'), h('span.rail', {}, h('input', { type: 'range', min: 0, max: 100, step: 25, value: +prefs.get('grain'), 'aria-label': '紙紋深淺', oninput: e => prefs.set('grain', e.target.value) })), h('span', {}, '明顯'))))],
   };
   const pane = h('div.pane'), fill = () => pane.replaceChildren(...PAGES[decoTab]());
   const tabs = segment('裝飾類別', { get: () => decoTab, set: v => { decoTab = v; } }, [['type', '字'], ['photo', '照片'], ['paper', '紙張']], () => {
