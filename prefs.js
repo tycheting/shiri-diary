@@ -1,9 +1,9 @@
 // 外觀設定。放在 <head> 先執行，畫面出現前就套用，避免閃一下。
 (() => {
   const KEY = 'shiri-prefs', root = document.documentElement;
-  const DEFAULTS = { theme: 'auto', font: 'sans', weight: 'normal', size: 'm', links: 'on', hand: 'b', tape: 'kraft', paper: 'dots', bsize: 'm', mark: 'line', look: '3' };
+  const DEFAULTS = { theme: 'auto', font: 'sans', weight: 'normal', size: 'm', links: 'on', hand: 'b', tape: 'kraft', paper: 'dots', bsize: 'm', mark: 'line', look: '3', tone: 'auto' };
   const OK = { theme: ['auto', 'light', 'dark'], font: ['sans', 'serif', 'own'], weight: ['normal', 'bold'], size: ['s', 'm', 'l'], links: ['on', 'off'],
-    hand: ['a', 'b', 'c', 'own', 'same'], tape: ['mint', 'butter', 'rose', 'sky', 'lilac', 'kraft', 'mix'], look: ['3'], paper: ['lines', 'dots', 'plain'], bsize: ['s', 'm', 'l'], mark: ['marker', 'line'] };
+    hand: ['a', 'b', 'c', 'own', 'same'], tape: ['mint', 'butter', 'rose', 'sky', 'lilac', 'kraft', 'mix', 'none'], tone: ['auto', 'cream', 'white', 'black'], look: ['3'], paper: ['lines', 'dots', 'plain'], bsize: ['s', 'm', 'l'], mark: ['marker', 'line'] };
   const dark = matchMedia('(prefers-color-scheme: dark)');
   const prefs = { ...DEFAULTS };
   try { const saved = JSON.parse(localStorage.getItem(KEY)) || {}; if (saved.look !== '3') for (const [k, v] of saved.look ? [['hand', 'a']] : [['tape', 'mint'], ['paper', 'lines'], ['mark', 'marker'], ['hand', 'a']]) if (saved[k] === v) delete saved[k]; /* 日記本換了新樣式，沒改過的設定跟著換 */ for (const k in OK) if (OK[k].includes(saved[k])) prefs[k] = saved[k]; } catch {}

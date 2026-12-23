@@ -407,7 +407,7 @@ a.meta:active { opacity: .6; }
 #tray .chip > i { width: 56px; height: 56px; border-radius: 9px; flex: none; }
 
 /* 日記本：整個螢幕就是一頁紙 */
-:root { --page: light-dark(#f7f7f6, #1f1f1d); --pen: light-dark(#262625, #e9e7e1); --soft: light-dark(#7d7d79, #a19f98); --rule: light-dark(#0000000f, #ffffff12); --tape: light-dark(#b98a52, #94704a); --bk: 13.8px; --lh: 22px; --hand: "Diary Hand B", "Diary Hand A", "PingFang TC", sans-serif; --hz: 1.17; --thick: .22px; }
+:root { --page: light-dark(#f6f1e5, #1f1f1d); --pen: light-dark(#2b2924, #e9e7e1); --soft: light-dark(#7d7d79, #a19f98); --rule: light-dark(#0000000f, #ffffff12); --tape: light-dark(#b98a52, #94704a); --bk: 13.8px; --lh: 22px; --hand: "Diary Hand B", "Diary Hand A", "PingFang TC", sans-serif; --hz: 1.17; --thick: .22px; }
 [data-tape=mint] { --tape: #a9cfbc; } [data-tape=butter] { --tape: #ecd78f; } [data-tape=rose] { --tape: #ebb7b3; } [data-tape=sky] { --tape: #a8c8df; } [data-tape=lilac] { --tape: #c8badf; } [data-tape=kraft] { --tape: light-dark(#b98a52, #94704a); }
 [data-hand=a] { --hand: "Diary Hand A", "Kaiti TC", "PingFang TC", sans-serif; --hz: 1; --thick: 0px; }
 [data-hand=c] { --hand: "Diary Hand C", "Diary Hand B", "Diary Hand A", "PingFang TC", sans-serif; --hz: 1.12; --thick: .16px; }
@@ -416,7 +416,13 @@ a.meta:active { opacity: .6; }
 [data-bsize=s] { --bk: 12.4px; --lh: 20px; }
 [data-bsize=l] { --bk: 16.5px; --lh: 26px; }
 #book { background: var(--page); overflow: hidden; }
-#book[open] { display: block; }
+#book[open] { display: block; animation: unfold .36s var(--ios); }
+@keyframes unfold { from { opacity: 0; transform: scale(.94); } }
+#book.closing { transform: scale(.96) !important; opacity: 0; transition: transform .26s var(--ios), opacity .22s; }
+/* 紙色：指定顏色時不跟著深淺模式變 */
+[data-tone=cream] #book { color-scheme: light; --page: #f6f1e5; }
+[data-tone=white] #book { color-scheme: light; --page: #fafaf8; --pen: #262625; }
+[data-tone=black] #book { color-scheme: dark; --page: #1f1f1d; }
 #book > .bar { position: absolute; inset: 0 0 auto; z-index: 4; background: none; pointer-events: none; }
 #book > .bar > * { pointer-events: auto; }
 #book > .bar, .foot2 { transition: opacity .28s, translate .35s var(--ios); }
@@ -431,8 +437,10 @@ a.meta:active { opacity: .6; }
 /* 左邊靠書背的淡影 */
 .leaf::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 26px; z-index: 1; pointer-events: none; background: linear-gradient(90deg, light-dark(#0000000f, #0000004d), #0000); }
 .shade { display: none; }
+/* 往下看時，文字在狀態列底下淡掉 */
+.leaf::after { content: ""; position: absolute; inset: 0 0 auto; height: calc(var(--top) + 18px); z-index: 1; pointer-events: none; background: linear-gradient(var(--page) 45%, #0000); }
 /* 翻起來的紙背、摺線的明暗，和落在下一頁的影子 */
-.back { z-index: 2; transform-origin: 0 0; will-change: transform, clip-path; background: light-dark(#fbfbfa, #2c2c2a); pointer-events: none; }
+.back { z-index: 2; transform-origin: 0 0; will-change: transform, clip-path; background: light-dark(color-mix(in srgb, var(--page) 55%, #fff), color-mix(in srgb, var(--page) 93%, #fff)); pointer-events: none; }
 .ghost { position: absolute; inset: 0; opacity: light-dark(.07, .06); opacity: .07; }
 .fold, .cast { position: absolute; left: 0; top: -100vh; width: 100vw; height: 200vh; transform-origin: 0 50%; pointer-events: none; }
 .fold { background: linear-gradient(90deg, light-dark(#00000026, #0000008c) 0, light-dark(#0000000a, #00000026) 14px, light-dark(#ffffffb3, #ffffff1f) 34px, light-dark(#0000000d, #0000001a) 90px, light-dark(#0000001f, #00000059) 190px, light-dark(#00000014, #0000004d)); }
@@ -509,8 +517,13 @@ a.meta:active { opacity: .6; }
 #sheet.deco .wide { flex-wrap: wrap; row-gap: 6px; }
 #sheet.deco .wide .seg { flex: 1 0 100%; }
 #sheet.deco .wide small { margin: 0; }
+#sheet.deco { max-height: 58dvh; }
+#sheet.deco .swatches { gap: clamp(1px, .8vw, 6px); }
+[data-tape=none] .slip .disc::after { display: none; }
+[data-tape=none] .print { box-shadow: 0 1px 2px light-dark(#00000024, #0007), 0 4px 12px light-dark(#0000001a, #0006); }
 .swatches { display: flex; gap: 6px; }
 .line > .swatches { flex: none; }
+.swatches [data-tape=none]::before { background: linear-gradient(135deg, #0000 46%, var(--date) 0 54%, #0000 0); box-shadow: inset 0 0 0 1.5px var(--grip); }
 .swatches [data-tape=mix]::before { background: conic-gradient(#c79b63 0 25%, #a8c8df 0 50%, #ebb7b3 0 75%, #a9cfbc 0); }
 .swatches button { position: relative; width: 28px; height: 36px; }
 .swatches button::before { content: ""; position: absolute; inset: 5px 2px; border-radius: 50%; background: var(--tape); box-shadow: inset 0 0 0 1px #0001; }
