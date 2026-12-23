@@ -881,8 +881,11 @@ const book = { days: [], i: 0, leaf: null, turn: null };
 /** 每張照片固定的「隨機」角度和膠帶位置，重開時不會變。n 取不同的數字。 */
 const chance = (id, n) => { let x = 2166136261 ^ n; for (const c of id) x = Math.imul(x ^ c.charCodeAt(0), 16777619); return ((x ^ x >>> 13) >>> 0) % 1000 / 1000; };
 
+/** 載入手寫字體的清單。要等它到了，瀏覽器才認得那些字體。 */
+let handReady;
+const loadHand = () => handReady ??= new Promise(done => { const l = h('link', { rel: 'stylesheet', href: 'hand.css', onload: done, onerror: () => { handReady = null; l.remove(); done(); } }); document.head.append(l); });
 function openBook(day) {
-  if (!$('#hand')) document.head.append(h('link', { id: 'hand', rel: 'stylesheet', href: 'hand.css' }));
+  loadHand();
   book.days = [...S.entries().values()].filter(e => pieces(e).length).map(e => e.day).sort();
   book.i = Math.max(0, book.days.indexOf(day));
   const dlg = $('#book');
@@ -897,17 +900,17 @@ function openBook(day) {
   renderBook(true);
   keepHand();
 }
-/** 紙的顆粒：畫一小塊雜點當背景，只做一次。 */
+/** 紙的顆粒：畫一小塊很淡的雜點當背景，只做一次。 */
 function grain() {
   if (grain.done) return; grain.done = true;
   const c = document.createElement('canvas'); c.width = c.height = 180;
   const g = c.getContext('2d'), d = g.createImageData(180, 180);
-  for (let i = 0; i < d.data.length; i += 4) { const v = Math.random(); d.data[i] = d.data[i + 1] = d.data[i + 2] = v < .5 ? 0 : 255; d.data[i + 3] = Math.abs(v - .5) * 9; }
+  for (let i = 0; i < d.data.length; i += 4) { const v = Math.random(); d.data[i] = d.data[i + 1] = d.data[i + 2] = v < .5 ? 0 : 255; d.data[i + 3] = Math.abs(v - .5) * 8; }
   g.putImageData(d, 0, 0);
   document.documentElement.style.setProperty('--grain', `url(${c.toDataURL()})`);
 }
 /** 背景把選用的手寫字體存完整，沒網路時才不會缺字。 */
-const keepHand = () => { const f = prefs.get('hand'); if (f === 'a' || f === 'b') return fetchFont(p => { const i = $('#handinfo'); if (i) i.textContent = `下載中 ${Math.round(p * 100)}%`; }, 'hand.css', `hand-${f}-`, 'shiri-hand-' + f).then(() => { const i = $('#handinfo'); if (i) i.textContent = ''; }, () => {}); };
+const keepHand = () => { const f = prefs.get('hand'); if ('abc'.includes(f)) return fetchFont(p => { const i = $('#handinfo'); if (i) i.textContent = `下載中 ${Math.round(p * 100)}%`; }, 'hand.css', `hand-${f}-`, 'shiri-hand-' + f).then(() => { const i = $('#handinfo'); if (i) i.textContent = ''; }, () => {}); };
 
 function renderBook(fresh = false) {
   endTurn(); release(false);
@@ -979,11 +982,13 @@ function makeLeaf(day) {
   };
   const ctx = document.createElement('canvas').getContext('2d');
   let widths = new Map();
-  const wide = t => {
-    const k = t.c + t.s; let v = widths.get(k);
-    if (v === undefined) { ctx.font = `${t.c === 'when' ? fs * .78 : fs}px ${cs.fontFamily}`; widths.set(k, v = ctx.measureText(t.s).width); }
+  const size = (c, text) => {
+    const k = c + text; let v = widths.get(k);
+    if (v === undefined) { ctx.font = `${c === 'when' ? fs * .8 : fs}px ${cs.fontFamily}`; widths.set(k, v = ctx.measureText(text).width); }
     return v;
   };
+  /** 接在前一個字後面要多寬。手寫字體的字會互相靠近，所以要兩個字一起量。 */
+  const wide = (t, prev) => prev && prev.c === t.c ? size(t.c, prev.s + t.s) - size(t.c, prev.s) : size(t.c, t.s);
   const texts = runs.map(tokens);
 
   function lay() {
@@ -1018,9 +1023,9 @@ function makeLeaf(day) {
       const free = x.photos.filter(p => !deco.photos[p]);
       const beside = free.length === 1 && S.ratio(free[0]) <= 1.15;
       if (beside) {
-        const p = free[0], ratio = S.ratio(p), w = Math.min(W * .5, 290 * ratio), hgt = w / ratio;
+        const p = free[0], ratio = S.ratio(p), w = Math.min(W * .52, 300 * ratio), hgt = w / ratio;
         side = !side;
-        const left = side ? W - w : 0, top = fit(left - 9, y + 5, w + 18, hgt);
+        const left = side ? W - w + 6 : -6, top = fit(left - 9, y + 5, w + 18, hgt);
         const b = put(item(p, () => print(p)), left + w / 2, top + hgt / 2, w, hgt, tiltOf(p));
         solid.push({ x: b.x - 9, y: b.y - 3, w: b.w + 18, h: b.h + 6 });
       }
@@ -1031,7 +1036,7 @@ function makeLeaf(day) {
         if (gap.w < Math.min(fs * 4.5, W)) { y += lh; continue; }
         const cur = []; let w = 0;
         while (i < row.length && row[i].s !== '\n') {
-          const t = row[i], tw = wide(t);
+          const t = row[i], tw = wide(t, cur.at(-1));
           if (w + tw > gap.w && cur.length) {
             // 標點不放行首，開頭引號不放行尾：把前一個字一起帶到下一行
             if (NO_START.test(t.s) && cur.length > 2 && !NO_START.test(cur.at(-1).s)) { cur.pop(); i--; }
@@ -1060,10 +1065,14 @@ function makeLeaf(day) {
       }
       // 歌曲和連結
       for (const [key, make] of [...x.songs.map(m => [m.id + 's', () => songCard(m.song)]), ...x.links.flatMap(m => m.links.map((l, i) => [m.id + 'l' + i, () => linkCard(l)]))]) {
-        const box = item(key, () => h('div.slip', {}, make())), w = Math.min(box.offsetWidth, W), hgt = box.offsetHeight;
-        let gap, top = y + 6;
-        for (let g = 0; g < 200; g++) { const all = [top, top + hgt / 2, top + hgt - lh + 4].map(room); gap = { x: Math.max(...all.map(q => q.x)), end: Math.min(...all.map(q => q.x + q.w)) }; if (gap.end - gap.x >= w - 1) break; top += lh / 2; }
-        Object.assign(box.style, { left: `${gap.x}px`, top: `${top}px` });
+        const box = item(key, () => h('div.slip', {}, make()));
+        box.style.maxWidth = '';
+        // 歌曲可以縮窄（歌名用刪節號），才能跟文字一起待在照片旁邊
+        const full = Math.min(box.offsetWidth, W), hgt = box.offsetHeight, least = box.querySelector('.link') ? full : Math.min(full, 138);
+        let gap, top = y + 8;
+        for (let g = 0; g < 200; g++) { const all = [top, top + hgt / 2, top + hgt - lh + 4].map(room); gap = { x: Math.max(...all.map(q => q.x)), end: Math.min(...all.map(q => q.x + q.w)) }; if (gap.end - gap.x >= least - 1) break; top += lh / 2; }
+        const w = Math.min(full, gap.end - gap.x);
+        Object.assign(box.style, { left: `${gap.x}px`, top: `${top}px`, maxWidth: `${w}px` });
         solid.push({ x: gap.x - 6, y: top - 3, w: w + 12, h: hgt + 6 });
         y = Math.ceil((top + hgt + 2) / lh) * lh;
       }
@@ -1077,7 +1086,7 @@ function makeLeaf(day) {
   paper.addEventListener('click', ev => { if (!ev.target.closest('.print, .slip, .sticker')) $('#book').classList.toggle('quiet'); });
   const leaf = Object.assign(el, { scroll, day, deco, lay, field, items, W });
   // 手寫字體是用到才下載，到齊後字寬會變，要重排一次
-  document.fonts.load(`${fs}px ${cs.fontFamily}`, runs.flat().map(x => x[0]).join('') || '日').then(f => { if (f.length && el.isConnected) { widths = new Map(); lay(); } }, () => {});
+  loadHand().then(() => document.fonts.load(`${fs}px ${cs.fontFamily}`, runs.flat().map(x => x[0]).join('') || '日')).then(f => { if (f.length && el.isConnected) { widths = new Map(); lay(); } }, () => {});
   return leaf;
 }
 
@@ -1347,7 +1356,7 @@ gesture($('#book'), {
   end(dx, dy, vx) { const t = book.turn; if (t) { const v = -vx * t.dir; settleTurn(v > .3 || (t.p > .4 && v > -.3), v); } },
 });
 $('#book').addEventListener('keydown', e => { if (e.key === 'ArrowRight') leafTo(1); if (e.key === 'ArrowLeft') leafTo(-1); });
-$('#book').addEventListener('close', () => { endTurn(); release(false); stopSong(); $('#book').replaceChildren(); book.leaf = null; });
+$('#book').addEventListener('close', () => { if ($('#book').open) return; /* 又馬上打開了 */ endTurn(); release(false); stopSong(); $('#book').replaceChildren(); book.leaf = null; });
 let bookWide = 0;
 addEventListener('resize', () => { if ($('#book').open && bookWide !== innerWidth) renderBook(); bookWide = innerWidth; });
 
@@ -1361,7 +1370,7 @@ function decorate() {
   $('#sheet').classList.add('deco');
   sheet(h('h2', {}, '裝飾'),
     row('紙膠帶', dots),
-    row('字體', segment('日記本字體', 'hand', [['a', '芫荽'], ['b', '落雁'], ['own', '自訂'], ['same', '同記錄']], () => { again(); keepHand(); }, v => ownFirst(v, () => { prefs.set('hand', 'own'); again(); decorate(); })), h('small', { id: 'handinfo' })),
+    h('div.line.wide', {}, h('div', {}, h('b', {}, '字體')), segment('日記本字體', 'hand', [['b', '落雁'], ['c', '清松'], ['a', '芫荽'], ['own', '自訂'], ['same', '同記錄']], () => { again(); keepHand(); }, v => ownFirst(v, () => { prefs.set('hand', 'own'); again(); decorate(); })), h('small', { id: 'handinfo' })),
     row('字的大小', segment('日記本字的大小', 'bsize', [['s', '小'], ['m', '標準'], ['l', '大']], again)),
     row('紙張', segment('紙張', 'paper', [['dots', '點點'], ['lines', '橫線'], ['plain', '空白']])),
     row('摘句', segment('摘句樣式', 'mark', [['line', '底線'], ['marker', '螢光筆']])));
