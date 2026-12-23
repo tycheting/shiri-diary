@@ -318,8 +318,11 @@ button:active { scale: .96; }
 .song.mine .disc { width: 52px; height: 52px; border-radius: 11px; }
 .card .songs { margin: 11px 0 0 58px; display: grid; gap: 8px; }
 .inner .songs { margin-top: 18px; display: grid; gap: 10px; }
-.card.music header { align-items: center; }
-.card.music .song { flex: 1; }
+.card.music header { align-items: flex-start; }
+.card.music .d { padding-top: 2px; }
+.card.music .songs { gap: 15px; margin-top: 15px; }
+.tune { flex: 1; min-width: 0; }
+.tune .body { margin-top: 7px; color: var(--ink); font: var(--d-body) calc(12.5px * var(--k))/1.7 var(--d-font); }
 #tray .chip { display: flex; align-items: center; gap: 10px; background: var(--surface); border-radius: 14px; padding: 6px 40px 6px 6px; min-height: 72px; max-width: 250px; box-shadow: var(--shadow); }
 #tray .chip img { width: 56px; height: 56px; border-radius: 9px; flex: none; }
 #tray .chip p { min-width: 0; }

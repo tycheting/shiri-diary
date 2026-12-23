@@ -502,13 +502,15 @@ $('#composer').onsubmit = async e => {
   busy = false; syncComposer();
 };
 $('#btn-send').addEventListener('pointerdown', e => e.preventDefault()); // 送出後鍵盤不收起
-// iOS 的照片選單會貼著檔案欄位出現。鍵盤開著時欄位在畫面中間，收起鍵盤後選單就留在半空中，
-// 所以先收鍵盤，等版面回到底部再打開。要在一秒內，系統才承認是使用者點的
-$('#btn-photo').onclick = () => {
-  if (document.activeElement !== input || !matchMedia('(pointer: coarse)').matches) return $('#file').click();
-  input.blur();
-  setTimeout(() => $('#file').click(), 420);
-};
+// iOS 把照片選單開在手指點到的位置，同時收起鍵盤。輸入列若跟著鍵盤降下去，選單就留在半空中，
+// 所以選單開著時讓輸入列停在原地，選完、取消或碰到畫面後才放它回底部
+let parked = false;
+$('#btn-photo').onclick = () => { parked = document.documentElement.classList.contains('keyboard'); $('#file').click(); };
+function unpark() { if (parked) { parked = false; fit(); } }
+$('#file').addEventListener('change', unpark);
+$('#file').addEventListener('cancel', unpark);
+document.addEventListener('touchstart', unpark, { passive: true, capture: true });
+
 $('#file').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
   busy = true; syncComposer();
@@ -742,10 +744,12 @@ function card(e) {
 }
 const linksIn = list => list.flatMap(m => (m.links || []).map(l => hold(linkCard(l), () => msgMenu(m))));
 const songList = e => e.songs.length > 0 && h('div.songs', {}, e.list.filter(m => m.song).map(m => songOf(m)));
+/** 一首歌和當時配的文字。 */
+const tune = m => h('div.tune', {}, songOf(m), m.text && hold(h('button.open', { onclick: () => openDay(m.day) }, h('p.body', {}, m.text.replace(/\n{2,}/g, '\n').trim())), () => msgMenu(m)));
 function musicCard(e) {
   const [first, ...rest] = e.list.filter(m => m.song);
-  return h('div.card.music', { id: 'c' + e.day }, h('header', {}, dateMark(e.day), songOf(first)),
-    rest.length > 0 && h('div.songs', {}, rest.map(m => songOf(m))));
+  return h('div.card.music', { id: 'c' + e.day }, h('header', {}, dateMark(e.day), tune(first)),
+    rest.length > 0 && h('div.songs', {}, rest.map(tune)));
 }
 const photosOf = e => e.photos.map(p => [p, e.list.find(m => m.photos.includes(p))]);
 function blank(k) {
@@ -1010,10 +1014,11 @@ function fit() {
   if (wide !== innerWidth) { wide = innerWidth; tallest = 0; }
   tallest = Math.max(tallest, innerHeight, vv.height);
   const kb = tallest - vv.height > 120 && !!document.activeElement?.matches('input, textarea');
-  document.documentElement.style.setProperty('--vh', vv.height + 'px');
   document.documentElement.style.setProperty('--vt', vv.offsetTop + 'px');
-  document.documentElement.classList.toggle('keyboard', kb);
   $('#app').style.top = vv.offsetTop + 'px';
+  if (parked) return;
+  document.documentElement.style.setProperty('--vh', vv.height + 'px');
+  document.documentElement.classList.toggle('keyboard', kb);
   if (tab === 'chat' && document.activeElement === input) follow();
 }
 if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', () => { $('#app').style.top = vv.offsetTop + 'px'; document.documentElement.style.setProperty('--vt', vv.offsetTop + 'px'); }); document.addEventListener('focusin', fit); document.addEventListener('focusout', () => setTimeout(fit)); fit(); }
