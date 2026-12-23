@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>拾日</title>
 <meta name="description" content="隨手傳訊息，自動排成日記。資料只存在你的手機裡。">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data: https://*.mzstatic.com; media-src https://*.apple.com https://*.mzstatic.com; style-src 'self' 'unsafe-inline'; connect-src 'self' https://itunes.apple.com https://*.mzstatic.com https://r.jina.ai https://wsrv.nl; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data: https://*.mzstatic.com; media-src https://*.apple.com https://*.mzstatic.com; style-src 'self' 'unsafe-inline'; connect-src 'self' https://itunes.apple.com https://*.mzstatic.com https://r.jina.ai https://wsrv.nl; object-src 'none'; base-uri 'none'">
 <meta name="theme-color" content="#f8f8f5">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="拾日">
@@ -87,6 +87,7 @@
 <dialog id="cut" class="page" autofocus></dialog>
 <dialog id="viewer" autofocus></dialog>
 <dialog id="sheet" autofocus></dialog>
+<dialog id="lock" autofocus></dialog>
 <div id="toast" role="status" popover="manual"></div>
 <script type="module" src="app.js"></script>
 </body>

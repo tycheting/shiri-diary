@@ -58,9 +58,10 @@ function present(d) {
   // 先收起鍵盤，否則對話框關掉時焦點會回到輸入框，鍵盤又自己彈出來。選歌例外：選完要接著打字
   if (d.id !== 'songs' && document.activeElement?.matches('input, textarea')) document.activeElement.blur();
   d.showModal();
+  if (locked() && d.id !== 'lock') raiseLock();
 }
 for (const d of document.querySelectorAll('dialog')) {
-  d.addEventListener('cancel', e => { if (e.target === d) { e.preventDefault(); dismiss(d); } });
+  d.addEventListener('cancel', e => { if (e.target === d) { e.preventDefault(); if (d.id !== 'lock' || !locked()) dismiss(d); } });
   d.addEventListener('close', () => { d.classList.remove('closing'); d.style.transform = ''; });
 }
 
@@ -773,7 +774,7 @@ function card(e) {
   // 文字和照片分成不同按鈕：點文字開日記，點照片看大圖，照片列才能順順地橫滑
   const open = (...kids) => h('button.open', { onclick: () => openDay(e.day) }, ...kids);
   const photo = p => h('button', { 'aria-label': '看照片', onclick: () => view(p, photosOf(e)) }, pic(p));
-  const all = pieces(e), flush = all.filter(x => x.photos.length).length === 1; // 整天只有一組照片才靠最左邊，否則對齊文字
+  const all = pieces(e), flush = all.filter(x => x.photos.length).length === 1 && all.filter(x => x.text).length < 2 && !all.some(x => x.label); // 整天只有一組照片配一段文字才靠最左邊，否則對齊文字
   /** 兩張並排同高；三張左邊一大、右邊兩小；四張以上單排橫滑。都照原比例，不裁切。 */
   const album = photos => {
     const n = photos.length, R = photos.map(S.ratio), made = () => photos.map((p, i) => { const b = photo(p); b.style.aspectRatio = R[i]; return b; });
@@ -904,7 +905,7 @@ function openBook(day) {
   keepHand();
   if (!localStorage.getItem('shiri-book-hint')) { localStorage.setItem('shiri-book-hint', '1'); setTimeout(() => dlg.open && toast('左右滑翻頁，長按照片移動、長按文字編輯'), 900); }
 }
-/** 紙質感：做一小塊凹凸的紙面，從左上打光，再撒幾根很淡的纖維。四邊接得起來，可以一直重複。 */
+/** 紙質感（畫成最明顯的樣子，深淺由樣式的 --g 決定）：做一小塊凹凸的紙面，從左上打光，再撒幾根很淡的纖維。四邊接得起來，可以一直重複。 */
 function grain() {
   if (grain.done) return; grain.done = true;
   const N = 512, c = document.createElement('canvas'); c.width = c.height = N;
@@ -922,13 +923,13 @@ function grain() {
   }
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const s = H[y * N + x] - H[(y + 1) % N * N + (x + 1) % N], i = (y * N + x) * 4;
-    d.data[i] = d.data[i + 1] = d.data[i + 2] = s > 0 ? 255 : 60; d.data[i + 3] = Math.min(22, Math.abs(s) * (s > 0 ? 17 : 6.5));
+    d.data[i] = d.data[i + 1] = d.data[i + 2] = s > 0 ? 255 : 60; d.data[i + 3] = Math.min(50, Math.abs(s) * (s > 0 ? 38 : 14.5));
   }
   g.putImageData(d, 0, 0);
   g.lineCap = 'round';
   for (let k = 0; k < 22; k++) {
     const x = Math.random() * N, y = Math.random() * N, t = Math.random() * 7, l = 8 + Math.random() * 20, b = (Math.random() - .5) * 12;
-    g.strokeStyle = k % 3 ? '#6b573a12' : '#ffffff38'; g.lineWidth = .8 + Math.random() * .8;
+    g.strokeStyle = k % 3 ? '#6b573a28' : '#ffffff7a'; g.lineWidth = .8 + Math.random() * .8;
     for (const ox of [0, -N, N]) for (const oy of [0, -N, N]) { g.beginPath(); g.moveTo(x + ox, y + oy); g.quadraticCurveTo(x + ox + Math.cos(t) * l / 2 + b, y + oy + Math.sin(t) * l / 2 - b, x + ox + Math.cos(t) * l, y + oy + Math.sin(t) * l); g.stroke(); }
   }
   document.documentElement.style.setProperty('--grain', `url(${c.toDataURL()})`);
@@ -1298,12 +1299,12 @@ function paintBox() {
   const all = [...S.stickers.values()].sort((a, b) => b.created - a.created);
   tray.replaceChildren(
     h('button.tool', { onclick: pasteSticker }, icon('paste'), '貼上'),
-    h('button.tool', { onclick: () => pickFile('image/*', false, f => cutFrom(f[0])) }, icon('cut'), '剪照片'),
+    h('button.tool', { onclick: () => pickFile('image/*', false, f => cutFrom(f[0])) }, icon('cut'), '從照片'),
     ...all.map(x => hold(h('button.lib', { 'data-id': x.id, 'aria-label': '貼到日記裡', onclick: () => {
       const r = book.leaf.scroll.getBoundingClientRect();
       stick(x.id, r.left + r.width * (.35 + Math.random() * .3), r.top + r.height * (.35 + Math.random() * .2)); saveDeco(book.leaf);
     } }, pic(x.id)), () => sheet(option('從貼紙盒刪除', () => S.dropSticker(x.id).then(() => { paintBox(); toast('已從貼紙盒刪除，貼在日記裡的還在'); }, fail), '.danger')))),
-    ...all.length ? [] : [h('p', {}, '在「照片」長按主角，點「拷貝」，回來按「貼上」')]);
+    ...all.length ? [] : [h('p', {}, '選一張照片，會自動剪出主角')]);
 }
 function pickFile(accept, multiple, fn) {
   const f = h('input', { type: 'file', accept, multiple, hidden: true });
@@ -1318,9 +1319,9 @@ async function pasteSticker() {
     toast('剪貼簿裡沒有圖片');
   } catch (e) { console.warn(e); toast(e.name === 'NotAllowedError' ? '沒有貼上。要按一下跳出來的「貼上」' : '讀不到剪貼簿的圖片'); }
 }
-/** 已經去背的圖直接做成貼紙；一般照片打開剪刀讓使用者圈。 */
-async function cutFrom(blob) {
-  const url = URL.createObjectURL(blob);
+/** 已經去背的圖直接做成貼紙；一般照片自動找出主角。src 是檔案或圖片網址。 */
+async function cutFrom(src) {
+  const url = typeof src === 'string' ? src : URL.createObjectURL(src);
   try {
     const img = new Image(); img.src = url; await img.decode();
     const k = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
@@ -1328,24 +1329,75 @@ async function cutFrom(blob) {
     const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, c.width, c.height);
     const d = g.getImageData(0, 0, c.width, c.height).data; let clear = 0;
     for (let i = 3; i < d.length; i += 64) if (d[i] < 40) clear++;
-    if (clear / (d.length / 64) > .01) await finishSticker(c); else scissors(c);
-  } catch (e) { console.warn(e); toast('這張圖讀不出來'); } finally { URL.revokeObjectURL(url); }
+    if (clear / (d.length / 64) > .01) await finishSticker(c); else findSubject(c);
+  } catch (e) { console.warn(e); toast('這張圖讀不出來'); } finally { if (url !== src) URL.revokeObjectURL(url); }
 }
-/** 裁掉透明的邊，加上白邊，存進貼紙盒並貼到頁面上。 */
-async function finishSticker(c) {
+/* 去背在另一個執行緒做，畫面才不會卡住。閒置兩分鐘就關掉，把記憶體還給手機 */
+let cutter, cutIdle, cutJob = Promise.resolve();
+function removeBackground(canvas, say) {
+  const job = cutJob.catch(() => {}).then(async () => {
+    clearTimeout(cutIdle);
+    cutter ??= new Worker('cutout/worker.js', { type: 'module' });
+    const bitmap = await createImageBitmap(canvas), w = cutter;
+    try {
+      return await new Promise((ok, no) => {
+        w.onmessage = ({ data }) => data.error ? no(new Error(data.error)) : data.bitmap ? ok(data) : say(data);
+        w.onerror = e => no(new Error(e.message || '去背工具打不開'));
+        w.postMessage(bitmap, [bitmap]);
+      });
+    } catch (e) { w.terminate(); cutter = null; throw e; } finally { cutIdle = setTimeout(() => { cutter?.terminate(); cutter = null; }, 120000); }
+  });
+  cutJob = job;
+  return job;
+}
+const CUT = 'shiri-cutout';
+/** 自動剪出主角，先給使用者看結果。不滿意可以自己圈。 */
+let cutTurn = 0;
+async function findSubject(src, from = src) {
+  const turn = ++cutTurn, dlg = $('#cut'), here = () => turn === cutTurn && dlg.open && !dlg.classList.contains('closing');
+  const area = h('div.cutarea.finding', {}, src), note = h('p.cutnote', { role: 'status' }, '正在找主角…');
+  const save = h('button.pill.main', { disabled: true }, '做成貼紙');
+  dlg.replaceChildren(h('div.bar', {}, iconBtn('x', '取消', () => dismiss(dlg)), h('h1', {}, '做成貼紙'), h('i')), area, note,
+    h('div.links', {}, h('button.pill', { onclick: () => scissors(from) }, '自己圈'), save));
+  present(dlg);
+  const first = !localStorage.getItem(CUT);
+  try {
+    const { bitmap, found } = await removeBackground(src, m => { if (here()) note.textContent = m.ready ? '正在找主角…' : `${first ? '第一次使用，下載' : '準備'}去背工具 ${Math.round(m.progress * 100)}%`; });
+    // 有離線快取在運作時，下載過的工具才會留下
+    if (navigator.serviceWorker?.controller) localStorage.setItem(CUT, '1');
+    if (!here()) return;
+    const c = document.createElement('canvas'); c.width = bitmap.width; c.height = bitmap.height; c.getContext('2d').drawImage(bitmap, 0, 0);
+    const made = found && outline(c);
+    if (!made) { note.textContent = '找不到明顯的主角，可以自己圈出來'; area.classList.remove('finding'); return; }
+    area.classList.remove('finding'); area.classList.add('found'); area.replaceChildren(made);
+    anim(made, { opacity: 0, transform: 'scale(.92)' }, 380);
+    note.textContent = '剪得不對的話，可以自己圈出範圍';
+    save.disabled = false; save.onclick = () => { dlg.close(); keepSticker(made); };
+  } catch (e) {
+    console.warn(e); if (!here()) return;
+    area.classList.remove('finding'); note.textContent = navigator.onLine ? '自動去背沒有成功，可以自己圈' : '第一次使用要連上網路，現在可以先自己圈';
+  }
+}
+/** 裁掉透明的邊，加上白邊。太小就回傳 null。 */
+function outline(c) {
   const g = c.getContext('2d'), { data: d } = g.getImageData(0, 0, c.width, c.height);
   let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
   for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-  if (x1 - x0 < 8 || y1 - y0 < 8) return toast('剪下來的範圍太小了');
+  if (x1 - x0 < 8 || y1 - y0 < 8) return null;
   const w = x1 - x0 + 1, hgt = y1 - y0 + 1, k = Math.min(1, 520 / Math.max(w, hgt)), W = Math.round(w * k), H = Math.round(hgt * k), b = Math.max(4, Math.round(Math.max(W, H) * .02));
   const make = () => { const o = document.createElement('canvas'); o.width = W + b * 2 + 2; o.height = H + b * 2 + 2; return [o, o.getContext('2d')]; };
   const [edge, q] = make(), [out, p] = make();
   for (let a = 0; a < 28; a++) q.drawImage(c, x0, y0, w, hgt, b + 1 + Math.cos(a / 14 * Math.PI) * b, b + 1 + Math.sin(a / 14 * Math.PI) * b, W, H);
   q.globalCompositeOperation = 'source-in'; q.fillStyle = '#fff'; q.fillRect(0, 0, edge.width, edge.height);
   p.drawImage(edge, 0, 0); p.drawImage(c, x0, y0, w, hgt, b + 1, b + 1, W, H);
+  return out;
+}
+function finishSticker(c) { const out = outline(c); return out ? keepSticker(out) : toast('剪下來的範圍太小了'); }
+/** 存進貼紙盒，日記本開著就貼到頁面上。 */
+async function keepSticker(out) {
   const blob = await new Promise(r => out.toBlob(r, 'image/png')), full = await blob.arrayBuffer(), id = S.uid();
   try { await S.addSticker({ id, type: 'image/png', w: out.width, h: out.height, full, thumb: full.slice(0) }); } catch (e) { return fail(e); }
-  if (!$('#book').open) return;
+  if (!$('#book').open) return toast('已放進日記本的貼紙盒');
   paintBox();
   const r = book.leaf.scroll.getBoundingClientRect();
   stick(id, r.left + r.width / 2, r.top + r.height * .42); saveDeco(book.leaf);
@@ -1365,18 +1417,24 @@ function scissors(src) {
     trace(g, 1); g.lineWidth = src.width / 110; g.lineJoin = g.lineCap = 'round'; g.strokeStyle = '#fff'; g.stroke();
   };
   const at = e => { const r = cv.getBoundingClientRect(); return [Math.min(src.width, Math.max(0, (e.clientX - r.left) * src.width / r.width)), Math.min(src.height, Math.max(0, (e.clientY - r.top) * src.height / r.height))]; };
+  // 圈起來之後：照圈的形狀剪，或只留圈裡的主角
+  const pick = h('button.pill', { disabled: true, onclick: () => {
+    const X = path.map(p => p[0]), Y = path.map(p => p[1]), x = Math.floor(Math.min(...X)), y = Math.floor(Math.min(...Y)), w = Math.ceil(Math.max(...X)) - x, hgt = Math.ceil(Math.max(...Y)) - y;
+    if (w < 24 || hgt < 24) return toast('剪下來的範圍太小了');
+    const o = document.createElement('canvas'); o.width = w; o.height = hgt; o.getContext('2d').drawImage(src, -x, -y); findSubject(o, src);
+  } }, '只留主角');
   const done = h('button.pill.main', { disabled: true, onclick: async () => {
     const o = document.createElement('canvas'); o.width = src.width; o.height = src.height;
     const q = o.getContext('2d'); trace(q, 1); q.clip(); q.drawImage(src, 0, 0);
     dlg.close(); await finishSticker(o);
   } }, '剪下');
-  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); drawing = true; path = [at(e)]; done.disabled = true; paint(); });
+  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); drawing = true; path = [at(e)]; done.disabled = pick.disabled = true; paint(); });
   cv.addEventListener('pointermove', e => { if (!drawing) return; const p = at(e), l = path.at(-1); if (Math.hypot(p[0] - l[0], p[1] - l[1]) > src.width / 160) { path.push(p); paint(); } });
-  const stop = () => { if (!drawing) return; drawing = false; done.disabled = path.length < 8; if (path.length < 8) path = []; paint(); };
+  const stop = () => { if (!drawing) return; drawing = false; done.disabled = pick.disabled = path.length < 8; if (path.length < 8) path = []; paint(); };
   cv.addEventListener('pointerup', stop); cv.addEventListener('pointercancel', stop);
   dlg.replaceChildren(h('div.bar', {}, iconBtn('x', '取消', () => dismiss(dlg)), h('h1', {}, '沿著邊緣圈起來'), h('i')), area,
-    h('div.links', {}, h('button.pill', { onclick: () => { dlg.close(); finishSticker(src); } }, '用整張'), done));
-  paint(); present(dlg);
+    h('div.links', {}, h('button.pill', { onclick: () => { dlg.close(); finishSticker(src); } }, '用整張'), pick, done));
+  cutTurn++; paint(); present(dlg);
 }
 
 /* 翻頁：turn = { dir, page, under, other, p }，p 從 0 到 1 */
@@ -1485,7 +1543,8 @@ function decorate() {
         } }, h('b', {}, '還原這天的照片位置'), h('small', {}, moved ? '移動過或調整過大小的照片會排回原本的位置，貼紙不會動。' : '這天的照片都在原本的位置。'))];
     },
     paper: () => [h('div.group', {}, row('紙色', segment('紙的顏色', 'tone', [['auto', '自動'], ['cream', '米色'], ['white', '白'], ['black', '黑']])),
-      row('格線', segment('格線', 'paper', [['dots', '點點'], ['lines', '橫線'], ['plain', '空白']])))],
+      row('格線', segment('格線', 'paper', [['dots', '點點'], ['lines', '橫線'], ['plain', '空白']])),
+      row('紙紋', h('label.slide', {}, h('span', {}, '無'), h('input', { type: 'range', min: 0, max: 100, step: 5, value: +prefs.get('grain'), 'aria-label': '紙紋深淺', oninput: e => prefs.set('grain', e.target.value) }), h('span', {}, '明顯'))))],
   };
   const pane = h('div.pane'), fill = () => pane.replaceChildren(...PAGES[decoTab]());
   const tabs = segment('裝飾類別', { get: () => decoTab, set: v => { decoTab = v; } }, [['type', '字'], ['photo', '照片'], ['paper', '紙張']], () => {
@@ -1513,6 +1572,7 @@ function view(id, list = viewList) {
     h('div.links', {},
       !hid && id !== e.cover && act('設為封面', { cover: id }),
       act(hid ? '顯示在日記' : '從日記隱藏', { hidden: hid ? [...e.hidden].filter(x => x !== id) : [...e.hidden, id] }),
+      h('button.pill', { onclick: async () => { const u = await S.photoUrl(id, 'full').catch(() => null); if (!u) return toast('這張圖讀不出來'); await cutFrom(u); dlg.close(); } }, '做成貼紙'),
       h('button.pill', { onclick: () => { dlg.close(); removePhoto(id, m); } }, '刪除')));
   present(dlg);
 }
@@ -1697,6 +1757,14 @@ $('#btn-settings').onclick = async () => {
     fetchFont(p => { fontInfo.textContent = `下載宋體 ${Math.round(p * 100)}%`; })
       .then(() => { fontInfo.textContent = '宋體已下載'; }, () => { fontInfo.textContent = '宋體沒有下載完，連上網路後會再試一次'; });
   };
+  // 密碼鎖
+  const again = () => { const top = dlg.querySelector('.scroll').scrollTop; $('#btn-settings').onclick(); dlg.querySelector('.scroll').scrollTop = top; };
+  const lock = lockInfo(), lockAfter = { get: () => String(lockInfo()?.after ?? 60), set: v => saveLock({ ...lockInfo(), after: +v }) };
+  const lockRows = lock ? [
+    row('密碼鎖', h('small', {}, '已開啟'), h('button.pill', { onclick: () => confirmCode('輸入密碼來關閉', () => { localStorage.removeItem(LOCK); dismiss($('#lock')); again(); toast('密碼鎖關掉了'); }) }, '關閉')),
+    row('離開多久後上鎖', null, segment('離開多久後上鎖', lockAfter, [['0', '馬上'], ['60', '1 分'], ['300', '5 分']])),
+    h('button.line', { onclick: () => confirmCode('輸入現在的密碼', () => newCode(() => { again(); toast('密碼改好了'); })) }, h('div', {}, h('b', {}, '更改密碼')), icon('right')),
+  ] : [row('密碼鎖', h('small', {}, '打開 app 時要輸入密碼'), h('button.pill', { onclick: () => newCode(() => { again(); toast('密碼鎖開好了'); }) }, '設定'))];
   const used = h('span', {}, '計算中'), count = S.entries().size;
 
   dlg.replaceChildren(
@@ -1713,6 +1781,9 @@ $('#btn-settings').onclick = async () => {
         row('粗細', null, segment('粗細', 'weight', [['normal', '正常'], ['bold', '粗體']])),
         row('大小', null, segment('大小', 'size', [['s', '小'], ['m', '標準'], ['l', '大']])),
         h('div.sample', { 'aria-hidden': 'true' }, h('b', {}, '傍晚的風很舒服'), h('p', {}, '多繞了一條沒走過的巷子，發現一間還亮著燈的書店。'))),
+      h('h2', {}, '隱私'),
+      h('div.group', {}, ...lockRows),
+      h('p.fine', {}, '密碼鎖用來擋住拿到手機的人。日記和備份檔本身沒有加密，備份檔請收好。'),
       h('h2', {}, '連結'),
       h('div.group', {}, row('顯示標題和縮圖', h('small', {}, '關掉後，網址不會送出去'), segment('顯示連結的標題和縮圖', 'links', [['on', '開'], ['off', '關']], v => { if (v === 'on') { tried.clear(); failed.clear(); fillLinks(); } }))),
       h('p.fine', {}, '開著時，貼上的網址會送到 Jina（r.jina.ai）讀取標題，縮圖經由 wsrv.nl 下載。日記的文字和照片不會送出。'),
@@ -1725,7 +1796,102 @@ $('#btn-settings').onclick = async () => {
 };
 const size = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
 
+/* ---------- 密碼鎖 ---------- */
+// 只擋住畫面，資料本身沒有加密。存的是密碼的雜湊值，不存密碼
+const LOCK = 'shiri-lock', DAY = 864e5;
+const lockInfo = () => { try { return JSON.parse(localStorage.getItem(LOCK)); } catch { return null; } };
+const saveLock = x => localStorage.setItem(LOCK, JSON.stringify(x));
+function locked() { return document.documentElement.classList.contains('locked'); }
+async function digest(code, salt) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(code), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', iterations: 150000, salt: Uint8Array.from(atob(salt), c => c.charCodeAt(0)) }, key, 256);
+  return btoa(String.fromCharCode(...new Uint8Array(bits)));
+}
+async function setCode(code) {
+  const salt = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+  saveLock({ after: 60, ...lockInfo(), salt, hash: await digest(code, salt), wrong: 0, until: 0, forgot: 0 });
+}
+/** 對了回傳 true。連續錯五次開始要等，越錯等越久。 */
+async function tryCode(code) {
+  const x = lockInfo();
+  if (Date.now() < x.until) return false;
+  if (await digest(code, x.salt) === x.hash) { saveLock({ ...x, wrong: 0, until: 0, forgot: 0 }); return true; }
+  const wrong = x.wrong + 1;
+  saveLock({ ...x, wrong, until: wrong >= 5 ? Date.now() + [30, 60, 300, 900][Math.min(3, wrong - 5)] * 1000 : 0 });
+  return false;
+}
+let padKey = null, padTick;
+/** 數字鍵盤。enter(code) 回傳 true 表示通過，回傳文字表示要顯示的錯誤，false 是密碼不對。 */
+function keypad({ title, note = '', enter, cancel, forgot }) {
+  const dlg = $('#lock'), dots = h('div.pins', { role: 'img', 'aria-label': '已輸入 0 位' }, ...Array.from({ length: 4 }, () => h('i')));
+  const say = h('p', { role: 'status' }, note); let code = '', busy = false;
+  const paint = () => { [...dots.children].forEach((d, i) => d.classList.toggle('on', i < code.length)); dots.setAttribute('aria-label', `已輸入 ${code.length} 位`); };
+  const waiting = () => { const x = lockInfo(), s = x ? Math.ceil((x.until - Date.now()) / 1000) : 0; return s > 0 ? s : 0; };
+  const tick = () => {
+    clearTimeout(padTick); const s = waiting();
+    dlg.classList.toggle('waiting', s > 0);
+    if (s) { say.textContent = `錯太多次了，${s > 90 ? Math.ceil(s / 60) + ' 分鐘' : s + ' 秒'}後再試`; padTick = setTimeout(tick, 500); } else if (say.textContent.startsWith('錯太多次')) say.textContent = note;
+  };
+  const press = async k => {
+    if (busy || waiting()) return;
+    code = k === 'back' ? code.slice(0, -1) : (code + k).slice(0, 4); paint();
+    if (code.length < 4) return;
+    busy = true;
+    const r = await enter(code).catch(e => { console.error(e); return '出了點問題，再試一次'; });
+    if (r === true) return;
+    say.textContent = r || '密碼不對';
+    if (!calm.matches) dots.animate([0, -10, 9, -6, 4, 0].map(x => ({ transform: `translateX(${x}px)` })), { duration: 380 });
+    await new Promise(ok => setTimeout(ok, 260)); code = ''; paint(); busy = false; tick();
+  };
+  padKey = e => { if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('back'); };
+  const key = n => h('button.key', { onclick: () => press(String(n)) }, String(n));
+  dlg.replaceChildren(
+    h('div.top', {}, cancel && iconBtn('x', '取消', () => dismiss(dlg))),
+    h('div.ask', {}, h('h1', {}, title), dots, say),
+    h('div.keys', {}, ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(key), forgot ? h('button.key.word', { onclick: forgot }, '忘記密碼') : h('i'), key(0), h('button.key.word', { 'aria-label': '刪除一位', onclick: () => press('back') }, '刪除')));
+  tick();
+}
+$('#lock').addEventListener('keydown', e => padKey?.(e));
+$('#lock').addEventListener('close', () => { if ($('#lock').open) return; if (locked()) raiseLock(); else { padKey = null; clearTimeout(padTick); $('#lock').replaceChildren(); } });
+/** 鎖定畫面要蓋在所有對話框上面。 */
+function raiseLock() { const d = $('#lock'); if (d.open) d.close(); d.classList.remove('closing'); d.showModal(); }
+function unlock() { document.documentElement.classList.remove('locked', 'veiled'); if ($('#book').open) reading(true); dismiss($('#lock')); }
+function askCode() { keypad({ title: '輸入密碼', note: lockInfo().forgot ? '已申請重設密碼，輸入正確密碼就會取消' : '', forgot: forgotCode, enter: async code => (await tryCode(code)) && (unlock(), true) }); }
+function lockNow() {
+  if (!lockInfo() || locked()) return;
+  document.activeElement?.blur(); stopSong(); if ($('#toast').matches(':popover-open')) $('#toast').hidePopover();
+  document.documentElement.classList.add('locked'); reading(false); askCode(); raiseLock();
+}
+/** 忘記密碼：等一天才能重設，別人拿到手機也沒辦法馬上打開。 */
+function forgotCode() {
+  const x = lockInfo(), dlg = $('#lock'), left = x.forgot ? x.forgot + DAY - Date.now() : DAY; padKey = null; clearTimeout(padTick);
+  const back = h('button.pill', { onclick: askCode }, '返回');
+  const page = (title, text, ...btns) => dlg.replaceChildren(h('div.top', {}), h('div.ask.long', {}, h('h1', {}, title), h('p', {}, text), h('div.links', {}, ...btns)));
+  if (x.forgot && left <= 0) return page('可以重設密碼了', '日記都還在。按下去會先關掉密碼鎖，之後可以到設定重新設一組。', back, h('button.pill.main', { onclick: () => { localStorage.removeItem(LOCK); unlock(); toast('密碼鎖關掉了，可以到設定重新設定'); } }, '關掉密碼鎖'));
+  if (x.forgot) return page('等候重設中', `${new Date(x.forgot + DAY).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })}之後回到這裡，就能關掉密碼鎖。中間想起密碼，直接輸入就好。`, back);
+  page('忘記密碼', '日記都還在。為了不讓別人直接打開，要等 24 小時才能關掉密碼鎖。', back, h('button.pill.main', { onclick: () => { saveLock({ ...lockInfo(), forgot: Date.now() }); forgotCode(); } }, '開始等候'));
+}
+/** 設定裡用的：先確認舊密碼，再做事。 */
+const confirmCode = (title, then) => { keypad({ title, cancel: true, enter: async code => (await tryCode(code)) && (then(), true) }); present($('#lock')); };
+function newCode(then) {
+  let first = '';
+  const ask = note => { keypad({ title: first ? '再輸入一次' : '設定 4 位數密碼', note, cancel: true, enter: async code => {
+    if (!first) { first = code; ask(''); return true; }
+    if (code !== first) { first = ''; ask('兩次不一樣，重新設定'); return true; }
+    await setCode(code); dismiss($('#lock')); then(); return true;
+  } }); };
+  ask(''); present($('#lock'));
+}
+let leftAt = 0;
+document.addEventListener('visibilitychange', () => {
+  const x = lockInfo(); if (!x || locked()) return;
+  if (document.hidden) { leftAt = Date.now(); if (x.after) document.documentElement.classList.add('veiled'); else lockNow(); return; }
+  if (Date.now() - leftAt >= x.after * 1000) lockNow();
+  document.documentElement.classList.remove('veiled');
+});
+
 /* ---------- 啟動 ---------- */
+if (locked()) { if (lockInfo()) { askCode(); raiseLock(); } else unlock(); }
 // iPhone 會在點小於 16px 的輸入框時放大畫面；這個設定只關掉自動放大，仍可用手指縮放
 if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) $('meta[name=viewport]').content += ', maximum-scale=1';
 const vv = window.visualViewport;
