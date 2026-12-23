@@ -502,16 +502,14 @@ $('#composer').onsubmit = async e => {
   busy = false; syncComposer();
 };
 $('#btn-send').addEventListener('pointerdown', e => e.preventDefault()); // 送出後鍵盤不收起
-// iOS 把照片選單開在手指點到的位置，同時收起鍵盤。輸入列若跟著鍵盤降下去，選單就留在半空中，
-// 所以選單開著時讓輸入列停在原地，選完、取消或碰到畫面後才放它回底部
-let parked = false;
-$('#btn-photo').onclick = () => { parked = document.documentElement.classList.contains('keyboard'); $('#file').click(); };
-function unpark() { if (parked) { parked = false; fit(); } }
-$('#file').addEventListener('change', unpark);
-$('#file').addEventListener('cancel', unpark);
-document.addEventListener('touchstart', unpark, { passive: true, capture: true });
-
-$('#file').onchange = async e => {
+// iOS 的照片選單開在手指點到的位置，同時收起鍵盤，版面一動選單就跑掉，網頁控制不了。
+// 所以鍵盤開著時先收鍵盤、跳自己的底部選單，等使用者在底部點下去才叫出 iOS 的選單
+$('#btn-photo').onclick = () => {
+  if (!document.documentElement.classList.contains('keyboard')) return $('#file').click();
+  const open = id => () => { $('#sheet').close(); $(id).click(); }; // 不等收合動畫，系統畫面才不會疊在上面
+  sheet(option('拍照', open('#shot')), option('選照片', open('#file')));
+};
+$('#shot').onchange = $('#file').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
   busy = true; syncComposer();
   for (const f of files) {
@@ -1016,7 +1014,6 @@ function fit() {
   const kb = tallest - vv.height > 120 && !!document.activeElement?.matches('input, textarea');
   document.documentElement.style.setProperty('--vt', vv.offsetTop + 'px');
   $('#app').style.top = vv.offsetTop + 'px';
-  if (parked) return;
   document.documentElement.style.setProperty('--vh', vv.height + 'px');
   document.documentElement.classList.toggle('keyboard', kb);
   if (tab === 'chat' && document.activeElement === input) follow();
