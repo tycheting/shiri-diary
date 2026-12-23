@@ -407,22 +407,37 @@ a.meta:active { opacity: .6; }
 #tray .chip > i { width: 56px; height: 56px; border-radius: 9px; flex: none; }
 
 /* 日記本：整個螢幕就是一頁紙 */
-:root { --page: light-dark(#f6f1e5, #1f1f1d); --pen: light-dark(#2b2924, #e9e7e1); --soft: light-dark(#7d7d79, #a19f98); --rule: light-dark(#0000000f, #ffffff12); --tape: light-dark(#b98a52, #94704a); --bk: 13.8px; --lh: 22px; --hand: "Diary Hand B", "Diary Hand A", "PingFang TC", sans-serif; --hz: 1.17; --thick: .22px; }
+:root { --page: light-dark(#f6f1e5, #1f1f1d); --pen: light-dark(#2b2924, #e9e7e1); --soft: light-dark(#7d7d79, #a19f98); --rule: light-dark(#0000000f, #ffffff12); --tape: light-dark(#b98a52, #94704a); --bk: 13.8px; --lead: 1.6; --lh: round(calc(var(--bk) * var(--lead)), 1px); --tk: 18.2px; --hand: "Diary Hand B", "Diary Hand A", "PingFang TC", sans-serif; --hz: 1.17; --thick: .22px;
+  /* 手寫字體只有一種粗細：粗是描一圈墨，細是描一圈紙色把筆畫削薄 */
+  --thin: 0px currentColor; --bw: 400; --tw: 400; --bs: var(--thick) currentColor; --ts: calc(var(--thick) + .1px) currentColor; }
 [data-tape=mint] { --tape: #a9cfbc; } [data-tape=butter] { --tape: #ecd78f; } [data-tape=rose] { --tape: #ebb7b3; } [data-tape=sky] { --tape: #a8c8df; } [data-tape=lilac] { --tape: #c8badf; } [data-tape=kraft] { --tape: light-dark(#b98a52, #94704a); }
-[data-hand=a] { --hand: "Diary Hand A", "Kaiti TC", "PingFang TC", sans-serif; --hz: 1; --thick: 0px; }
+[data-hand=a] { --hand: "Diary Hand A", "Kaiti TC", "PingFang TC", sans-serif; --hz: 1; --thick: 0px; --thin: .2px var(--page); }
 [data-hand=c] { --hand: "Diary Hand C", "Diary Hand B", "Diary Hand A", "PingFang TC", sans-serif; --hz: 1.12; --thick: .16px; }
-[data-hand=own] { --hand: "Diary Own", "Diary Hand A", "PingFang TC", sans-serif; --hz: var(--ownz, 1); --thick: 0px; }
-[data-hand=same] { --hand: var(--d-font); --hz: calc(.96 * var(--z)); --thick: 0px; }
-[data-bsize=s] { --bk: 12.4px; --lh: 20px; }
-[data-bsize=l] { --bk: 16.5px; --lh: 26px; }
+[data-hand=own] { --hand: "Diary Own", "Diary Hand A", "PingFang TC", sans-serif; --hz: var(--ownz, 1); --thick: 0px; --thin: .2px var(--page); }
+[data-hand=same] { --hand: var(--d-font); --hz: calc(.96 * var(--z)); --thick: 0px; --thin: .2px var(--page); }
+[data-bweight=thin] { --bs: var(--thin); } [data-bweight=bold] { --bs: calc(var(--thick) + .4px) currentColor; }
+[data-tweight=thin] { --ts: var(--thin); } [data-tweight=bold] { --ts: calc(var(--thick) + .55px) currentColor; }
+/* 字體本身有粗體或細體時，用真的 */
+[data-bweight=bold]:is([data-hand=same]:not([data-font=own]), [data-pair][data-hand=own], [data-pair][data-hand=same][data-font=own]) { --bw: 700; --bs: 0px currentColor; }
+[data-tweight=bold]:is([data-hand=same]:not([data-font=own]), [data-pair][data-hand=own], [data-pair][data-hand=same][data-font=own]) { --tw: 700; --ts: 0px currentColor; }
+/* 自己匯入的粗體常常只粗一點點，再描一圈才看得出來 */
+[data-bweight=bold][data-pair]:is([data-hand=own], [data-hand=same][data-font=own]) { --bs: .3px currentColor; }
+[data-tweight=bold][data-pair]:is([data-hand=own], [data-hand=same][data-font=own]) { --ts: .35px currentColor; }
+[data-bweight=thin][data-hand=same]:not([data-font=own]) { --bw: 300; --bs: 0px currentColor; }
+[data-tweight=thin][data-hand=same]:not([data-font=own]) { --tw: 300; --ts: 0px currentColor; }
+[data-bsize=xs] { --bk: 11.4px; } [data-bsize=s] { --bk: 12.5px; } [data-bsize=l] { --bk: 15.2px; } [data-bsize=xl] { --bk: 16.8px; }
+[data-tsize=xs] { --tk: 14.6px; } [data-tsize=s] { --tk: 16.4px; } [data-tsize=l] { --tk: 20.6px; } [data-tsize=xl] { --tk: 23.6px; }
+[data-lead=tight] { --lead: 1.42; } [data-lead=loose] { --lead: 1.88; }
+/* 日記本打開時，最上面狀態列那一條也是紙的顏色 */
+.reading, .reading body, .reading #app > .bar { background: var(--page); }
 #book { background: var(--page); overflow: hidden; }
 #book[open] { display: block; animation: unfold .36s var(--ios); }
 @keyframes unfold { from { opacity: 0; transform: scale(.94); } }
 #book.closing { transform: scale(.96) !important; opacity: 0; transition: transform .26s var(--ios), opacity .22s; }
 /* 紙色：指定顏色時不跟著深淺模式變 */
-[data-tone=cream] #book { color-scheme: light; --page: #f6f1e5; }
-[data-tone=white] #book { color-scheme: light; --page: #fafaf8; --pen: #262625; }
-[data-tone=black] #book { color-scheme: dark; --page: #1f1f1d; }
+[data-tone=cream] { --page: #f6f1e5; } [data-tone=cream] #book { color-scheme: light; }
+[data-tone=white] { --page: #fafaf8; } [data-tone=white] #book { color-scheme: light; --pen: #262625; }
+[data-tone=black] { --page: #1f1f1d; } [data-tone=black] #book { color-scheme: dark; }
 #book > .bar { position: absolute; inset: 0 0 auto; z-index: 4; background: none; pointer-events: none; }
 #book > .bar > * { pointer-events: auto; }
 #book > .bar, .foot2 { transition: opacity .28s, translate .35s var(--ios); }
@@ -430,7 +445,7 @@ a.meta:active { opacity: .6; }
 #book.quiet > .bar { translate: 0 -14px; } #book.quiet:not(.lifting) .foot2 { translate: 0 14px; }
 #book.quiet > .bar *, #book.quiet:not(.lifting) .foot2 * { pointer-events: none; }
 .stage { position: absolute; inset: 0; overflow: hidden; touch-action: pan-y; }
-.leaf, .back { position: absolute; inset: 0; background: var(--grain, none), var(--page); overflow: hidden; }
+.leaf, .back { position: absolute; inset: 0; background: var(--page); overflow: hidden; }
 .leaf.under { z-index: 0; } .leaf.moving { z-index: 1; will-change: clip-path; }
 .leaf .turnable, .ghost .turnable { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: none; }
 .leaf .turnable::-webkit-scrollbar, .ghost .turnable::-webkit-scrollbar { display: none; }
@@ -445,13 +460,16 @@ a.meta:active { opacity: .6; }
 .fold, .cast { position: absolute; left: 0; top: -100vh; width: 100vw; height: 200vh; transform-origin: 0 50%; pointer-events: none; }
 .fold { background: linear-gradient(90deg, light-dark(#00000026, #0000008c) 0, light-dark(#0000000a, #00000026) 14px, light-dark(#ffffffb3, #ffffff1f) 34px, light-dark(#0000000d, #0000001a) 90px, light-dark(#0000001f, #00000059) 190px, light-dark(#00000014, #0000004d)); }
 .cast { background: linear-gradient(90deg, light-dark(#00000047, #000000b3) 0, light-dark(#00000017, #0000004d) 22px, #0000 64px); z-index: 3; }
-.paper { min-height: 100%; padding: calc(var(--top) + 66px) 32px calc(96px + var(--bottom)) 36px; color: var(--pen); font: 400 calc(var(--bk) * var(--hz))/var(--lh) var(--hand); -webkit-text-stroke: var(--thick); overflow-wrap: anywhere; }
+.paper { min-height: 100%; padding: calc(var(--top) + 66px) 32px calc(96px + var(--bottom)) 36px; color: var(--pen); font: var(--bw) calc(var(--bk) * var(--hz))/var(--lh) var(--hand); -webkit-text-stroke: var(--bs); overflow-wrap: anywhere; }
 [data-paper=lines] .field { background-image: linear-gradient(#0000 calc(var(--lh) - 1px), var(--rule) 0); background-size: 100% var(--lh); background-position: 0 -3px; min-height: 60vh; }
-[data-paper=dots] .paper { background-image: radial-gradient(circle at 50% 50%, light-dark(#00000014, #ffffff17) .7px, #0000 1px); background-size: calc(var(--lh) * 1.1) calc(var(--lh) * 1.1); }
+/* 紙質感跟著紙一起捲動 */
+.paper { --veil: light-dark(#0000, #1f1f1db8); background-image: linear-gradient(var(--veil) 0 0), var(--grain, none); background-size: auto, 230px 230px; }
+[data-paper=dots] .paper { background-image: radial-gradient(circle at 50% 50%, light-dark(#0000001f, #ffffff1f) .7px, #0000 1px), linear-gradient(var(--veil) 0 0), var(--grain, none); background-size: calc(var(--lh) * 1.1) calc(var(--lh) * 1.1), auto, 230px 230px; }
 .paper header { color: var(--soft); font-size: .78em; line-height: calc(var(--lh) * .85); }
-.paper h1 { font: inherit; font-size: 1.32em; line-height: calc(var(--lh) * 1.25); padding-bottom: calc(var(--lh) * 1.15); }
+.paper h1 { font: var(--tw) calc(var(--tk) * var(--hz))/1.36 var(--hand); -webkit-text-stroke: var(--ts); padding: 1px 0 calc(var(--lh) * 1.15); }
 .paper header:last-child { padding-bottom: var(--lh); }
 .paper p { white-space: pre-line; }
+[data-bweight=thin] :is(.paper header, .paper .when, .slip small) { -webkit-text-stroke: 0; } /* 小字已經很淡，不再削 */
 .field { position: relative; }
 .lines > div { position: absolute; white-space: pre; }
 .paper .q { padding-bottom: var(--lh); }
@@ -510,21 +528,32 @@ a.meta:active { opacity: .6; }
 .foot2 svg { width: 14px; height: 14px; }
 /* 裝飾面板：背景不變暗，邊調邊看得到日記本 */
 #sheet.deco::backdrop { background: none; }
-#sheet.deco { box-shadow: 0 -6px 30px #0002; padding-top: 20px; }
-#sheet.deco .line { padding: 8px 14px; min-height: 50px; }
-#sheet.deco .line .seg { flex-basis: 232px; }
-#sheet.deco .seg button { font-size: 12.5px; }
-#sheet.deco .wide { flex-wrap: wrap; row-gap: 6px; }
-#sheet.deco .wide .seg { flex: 1 0 100%; }
-#sheet.deco .wide small { margin: 0; }
-#sheet.deco { max-height: 58dvh; }
-#sheet.deco .swatches { gap: clamp(1px, .8vw, 6px); }
+#sheet.deco[open] { display: flex; flex-direction: column; }
+#sheet.deco { background: var(--bg); box-shadow: 0 -6px 30px #0002; padding: 22px 16px 0; max-height: 60dvh; overflow: hidden; }
+#sheet.deco h2 { flex: none; font-size: 16px; font-weight: 600; color: var(--ink); text-align: center; padding: 2px 0 12px; }
+#sheet.deco > .seg { flex: none; }
+.pane { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; margin: 0 -16px; padding: 14px 16px calc(20px + var(--bottom)); }
+.pane::-webkit-scrollbar { display: none; }
+.pane h3 { font-size: 12.5px; font-weight: 600; line-height: 18px; color: var(--muted); margin: 16px 14px 7px; }
+.pane h3:first-child { margin-top: 0; }
+.pane .group + .group, .pane .seg + .group { margin-top: 16px; }
+.pane .fine { display: block; margin: 5px 14px 0; } .pane .fine:empty { display: none; }
+#sheet.deco .line { padding: 8px 8px 8px 16px; min-height: 54px; }
+#sheet.deco .line .seg { flex: 0 0 214px; }
+#sheet.deco .seg button { min-height: 38px; font-size: 13.5px; }
+#sheet.deco .pane > .seg button { min-height: 44px; flex-direction: column; gap: 0; }
+.seg .zi { font-style: normal; line-height: 1.25; } .seg button small { font-size: 9.5px; line-height: 12px; color: var(--faint); font-weight: 400; }
+#sheet.deco .wide { flex-wrap: wrap; row-gap: 8px; padding: 12px 8px 8px 16px; }
+#sheet.deco .wide .seg { flex: 1 0 100%; margin-left: -8px; width: calc(100% + 8px); }
+#sheet.deco .wide > div:first-child { display: flex; align-items: baseline; gap: 8px; }
+.bit { width: 27px; height: 12px; rotate: -5deg; background: linear-gradient(90deg, #ffffff2e, #fff0 30% 70%, #0000000f), var(--tape); clip-path: polygon(0 4%, 2% 30%, 0 55%, 2% 100%, 99% 97%, 100% 60%, 98% 35%, 100% 0); }
+.bit[data-tape=mix] { background: linear-gradient(90deg, #c79b63 25%, #a8c8df 0 50%, #ebb7b3 0 75%, #a9cfbc 0); }
+.bit[data-tape=none] { width: 19px; height: 19px; rotate: 0deg; clip-path: none; border-radius: 50%; background: linear-gradient(135deg, #0000 46%, var(--faint) 0 54%, #0000 0); box-shadow: inset 0 0 0 1.5px var(--faint); }
+.eg-line { text-decoration: underline 1px; text-underline-offset: 4px; }
+.eg-mark { padding: 0 3px; background: linear-gradient(#0000 45%, color-mix(in srgb, var(--tape) 55%, #0000) 0 90%, #0000 0); }
+.reset { display: block; width: 100%; text-align: left; padding: 13px 16px; }
+.reset b { display: block; font-size: 14.5px; font-weight: 500; line-height: 22px; color: var(--accent); }
+.reset small { display: block; font-size: 12px; line-height: 18px; color: var(--muted); }
+.reset:disabled b { color: var(--faint); }
 [data-tape=none] .slip .disc::after { display: none; }
 [data-tape=none] .print { box-shadow: 0 1px 2px light-dark(#00000024, #0007), 0 4px 12px light-dark(#0000001a, #0006); }
-.swatches { display: flex; gap: 6px; }
-.line > .swatches { flex: none; }
-.swatches [data-tape=none]::before { background: linear-gradient(135deg, #0000 46%, var(--date) 0 54%, #0000 0); box-shadow: inset 0 0 0 1.5px var(--grip); }
-.swatches [data-tape=mix]::before { background: conic-gradient(#c79b63 0 25%, #a8c8df 0 50%, #ebb7b3 0 75%, #a9cfbc 0); }
-.swatches button { position: relative; width: 28px; height: 36px; }
-.swatches button::before { content: ""; position: absolute; inset: 5px 2px; border-radius: 50%; background: var(--tape); box-shadow: inset 0 0 0 1px #0001; }
-.swatches [aria-checked=true]::after { content: ""; position: absolute; inset: 2px -1px; border-radius: 50%; border: 2px solid var(--accent); }

@@ -43,10 +43,13 @@ const EASE = 'cubic-bezier(.32,.72,0,1)';
 const anim = (el, from, ms = 260) => { if (!calm.matches) el.animate([from, {}], { duration: ms, easing: EASE }); };
 document.addEventListener('touchstart', () => {}, { passive: true }); // iOS 要有這個，:active 才會生效
 
+/** 日記本打開時，iPhone 狀態列那一條也換成紙的顏色。 */
+function reading(on) { document.documentElement.classList.toggle('reading', on); prefs.apply(); }
 /** 收合動畫播完才真正關閉。需要立刻關閉時直接呼叫 dialog.close()。 */
 function dismiss(d) {
   if (!d.open || d.classList.contains('closing')) return;
   d.classList.add('closing');
+  if (d.id === 'book') reading(false);
   setTimeout(() => { if (d.classList.contains('closing')) d.close(); }, calm.matches ? 0 : 270);
 }
 function present(d) {
@@ -896,20 +899,41 @@ function openBook(day) {
     h('div.tray2', { hidden: true }),
     h('div.foot2', {}, h('p.bin'), h('button', { onclick: () => leafTo(-1) }, icon('left'), h('span')), h('button', { onclick: () => leafTo(1) }, h('span'), icon('right'))));
   dlg.classList.remove('quiet');
-  grain(); present(dlg);
+  grain(); present(dlg); reading(true);
   renderBook(true);
   keepHand();
   if (!localStorage.getItem('shiri-book-hint')) { localStorage.setItem('shiri-book-hint', '1'); setTimeout(() => dlg.open && toast('左右滑翻頁，長按照片移動、長按文字編輯'), 900); }
 }
-/** 紙的顆粒：畫一小塊很淡的雜點當背景，只做一次。 */
+/** 紙質感：做一小塊凹凸的紙面，從左上打光，再撒幾根很淡的纖維。四邊接得起來，可以一直重複。 */
 function grain() {
   if (grain.done) return; grain.done = true;
-  const c = document.createElement('canvas'); c.width = c.height = 180;
-  const g = c.getContext('2d'), d = g.createImageData(180, 180);
-  for (let i = 0; i < d.data.length; i += 4) { const v = Math.random(); d.data[i] = d.data[i + 1] = d.data[i + 2] = v < .5 ? 0 : 255; d.data[i + 3] = Math.abs(v - .5) * 8; }
+  const N = 512, c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d'), d = g.createImageData(N, N), H = new Float32Array(N * N);
+  // 一層細的、一層粗的雜點，各自抹勻成柔和的起伏
+  for (const [r, amp] of [[1, 1], [3, .9]]) {
+    let v = Float32Array.from(H, Math.random);
+    for (const step of [1, N, 1, N]) {
+      const o = new Float32Array(N * N);
+      for (let i = 0; i < o.length; i++) { const x = i % N, y = i / N | 0; for (let k = -r; k <= r; k++) o[i] += step === 1 ? v[y * N + (x + k + N) % N] : v[(y + k + N) % N * N + x]; o[i] /= r * 2 + 1; }
+      v = o;
+    }
+    const dev = Math.sqrt(v.reduce((t, x) => t + (x - .5) ** 2, 0) / v.length);
+    for (let i = 0; i < v.length; i++) H[i] += (v[i] - .5) / dev * amp;
+  }
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const s = H[y * N + x] - H[(y + 1) % N * N + (x + 1) % N], i = (y * N + x) * 4;
+    d.data[i] = d.data[i + 1] = d.data[i + 2] = s > 0 ? 255 : 60; d.data[i + 3] = Math.min(22, Math.abs(s) * (s > 0 ? 17 : 6.5));
+  }
   g.putImageData(d, 0, 0);
+  g.lineCap = 'round';
+  for (let k = 0; k < 22; k++) {
+    const x = Math.random() * N, y = Math.random() * N, t = Math.random() * 7, l = 8 + Math.random() * 20, b = (Math.random() - .5) * 12;
+    g.strokeStyle = k % 3 ? '#6b573a12' : '#ffffff38'; g.lineWidth = .8 + Math.random() * .8;
+    for (const ox of [0, -N, N]) for (const oy of [0, -N, N]) { g.beginPath(); g.moveTo(x + ox, y + oy); g.quadraticCurveTo(x + ox + Math.cos(t) * l / 2 + b, y + oy + Math.sin(t) * l / 2 - b, x + ox + Math.cos(t) * l, y + oy + Math.sin(t) * l); g.stroke(); }
+  }
   document.documentElement.style.setProperty('--grain', `url(${c.toDataURL()})`);
 }
+setTimeout(grain, 1500); // 先做好，第一次打開日記本才不會頓一下
 /** 背景把選用的手寫字體存完整，沒網路時才不會缺字。 */
 const keepHand = () => { const f = prefs.get('hand'); if ('abc'.includes(f)) return fetchFont(p => { const i = $('#handinfo'); if (i) i.textContent = `下載中 ${Math.round(p * 100)}%`; }, 'hand.css', `hand-${f}-`, 'shiri-hand-' + f).then(() => { const i = $('#handinfo'); if (i) i.textContent = ''; }, () => {}); };
 
@@ -950,14 +974,15 @@ function tokens(runs) {
   return out;
 }
 function makeLeaf(day) {
-  const e = S.entryOf(day), d = S.dateOf(day), quote = tidy(e.quote), title = tidy(e.title), mark = marker(quote), list = pieces(e);
+  const e = S.entryOf(day), d = S.dateOf(day), quote = tidy(e.quote), title = tidy(e.title), mark = marker(quote), list = pieces(e), after = prefs.get('place') === 'after';
+  const silent = x => after && !x.text && !x.songs.length && !x.links.length; // 照片放在文後時，只有照片的那一則不用寫時段
   const deco = { photos: { ...e.deco.photos }, stickers: (e.deco.stickers || []).map(x => ({ ...x })) };
   const paper = h('div.paper'), scroll = h('div.turnable', {}, paper), el = h('div.leaf', {}, scroll, h('i.shade'));
   $('#book .stage').append(el);
   const cs = getComputedStyle(paper), W = paper.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), lh = parseFloat(cs.lineHeight), fs = parseFloat(cs.fontSize);
   // 時段自己一行。「」裡的話和摘句一樣畫線
   const spoken = t => t.split(/(「[^」\n]+」)/).flatMap(x => /^「.+」$/.test(x) ? [['「', ''], [x.slice(1, -1), 'mark'], ['」', '']] : [[x, '']]).filter(x => x[0]);
-  const runs = list.map(x => [...x.label ? [[x.label, 'when'], ['\n', '']] : [], ...x.text ? mark.words(x.text).flatMap(n => typeof n === 'string' ? spoken(n) : [[n.textContent, 'mark']]) : []]);
+  const runs = list.map(x => [...x.label && !silent(x) ? [[x.label, 'when'], ['\n', '']] : [], ...x.text ? mark.words(x.text).flatMap(n => typeof n === 'string' ? spoken(n) : [[n.textContent, 'mark']]) : []]);
   const head = h('div.head', {},
     h('header', {}, `${d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '年'}${d.getMonth() + 1}月${d.getDate()}日　星期${WEEK[d.getDay()]}`),
     ...title ? [h('h1', {}, title)] : [], ...quote && !mark.hit() ? [h('p.q', {}, h('mark', {}, quote))] : []);
@@ -987,7 +1012,7 @@ function makeLeaf(day) {
   let widths = new Map();
   const size = (c, text) => {
     const k = c + text; let v = widths.get(k);
-    if (v === undefined) { ctx.font = `${c === 'when' ? fs * .8 : fs}px ${cs.fontFamily}`; widths.set(k, v = ctx.measureText(text).width); }
+    if (v === undefined) { ctx.font = `${cs.fontWeight} ${c === 'when' ? fs * .8 : fs}px ${cs.fontFamily}`; widths.set(k, v = ctx.measureText(text).width); }
     return v;
   };
   /** 接在前一個字後面要多寬。手寫字體的字會互相靠近，所以要兩個字一起量。 */
@@ -1058,8 +1083,36 @@ function makeLeaf(day) {
       const hgt = w / S.ratio(p), b = put(item(p, () => print(p, at)), left + w / 2, top + hgt / 2, w, hgt, tiltOf(p) * turn);
       solid.push({ x: b.x - gapX, y: b.y - 5, w: b.w + gapX * 2, h: b.h + 10 }); floor = Math.max(floor, b.y + b.h + 8);
     };
+    /** 把一組照片排在 y 下面。旁邊有空位放歌的話，回傳歌的高度。 */
+    const gallery = (free, songs) => {
+      let songsAt = null;
+      for (let i = 0; i < free.length;) {
+        // 一次貼一、二或三張：三張是一大兩小，其餘兩張一組
+        const rest = free.length - i, m = rest === 1 ? 1 : rest === 3 || rest > 4 ? 3 : 2, set = free.slice(i, i += m), R = set.map(S.ratio), g = 13;
+        let boxes, tall;
+        if (m === 1) {
+          // 橫的放大置中；直的配很短的文字時，像貼在文字下面，稍微偏一邊
+          const w = R[0] > 1.15 ? Math.min(W * .95, 330 * R[0]) : Math.min(W * .62, 300 * R[0]), left = R[0] > 1.15 ? (W - w) / 2 : side ? W * .03 : W * .97 - w;
+          if (R[0] <= 1.15) side = !side;
+          tall = w / R[0]; boxes = [[left, 0, w]];
+        } else if (m === 2) {
+          tall = Math.min(235, (W - g) / (R[0] + R[1])); const a = tall * R[0], left = (W - a - g - tall * R[1]) / 2, d = chance(set[0], 7) < .5 ? 5 : -5;
+          boxes = [[left, 5 - d, a], [left + a + g, 5 + d, tall * R[1]]]; tall += 10; // 一高一低
+        } else {
+          const k = 1 / R[1] + 1 / R[2]; tall = Math.min(340, (W - g + g / k) / (R[0] + 1 / k));
+          const a = tall * R[0], b = (tall - g) / k, left = (W - a - b - g) / 2, flip = chance(set[0], 7) < .5;
+          boxes = flip ? [[left + b + g, 0, a], [left, 0, b], [left, b / R[1] + g, b]] : [[left, 0, a], [left + a + g, 0, b], [left + a + g, b / R[1] + g, b]];
+        }
+        const band = snap(tall + 28), top = fit(0, y + (band - tall) / 2, W, tall); // 上下留白一樣多
+        boxes.forEach(([left, dy, w], q) => paste(set[q], m === 1 ? 'both' : left + w / 2 < W / 2 ? 'tl' : 'tr', left, top + dy, w, 10, m === 1 ? 1 : .8));
+        if (m === 1 && songs && W - boxes[0][2] > 160) songsAt = top + tall * .5 - 30; // 旁邊的空位剛好放歌
+        y = snap(top + tall + (band - tall) / 2);
+      }
+      return songsAt;
+    };
     list.forEach((x, n) => {
-      const free = x.photos.filter(p => !deco.photos[p]), row = texts[n];
+      if (silent(x)) return;
+      const free = after ? [] : x.photos.filter(p => !deco.photos[p]), row = texts[n];
       // 換時段空一行，而且從上一段的照片下面開始，才看得出照片是哪一段的
       if (n && x.label) y = Math.max(y + lh, snap(floor + 6)); else if (free.length && floor) y = Math.max(y, snap(floor + 4));
       let songsAt = null;
@@ -1084,28 +1137,7 @@ function makeLeaf(day) {
       const t = flow(row, y);
       write(t.made, n); y = t.y;
       if (!beside && free.length) {
-        for (let i = 0; i < free.length;) {
-          // 一次貼一、二或三張：三張是一大兩小，其餘兩張一組
-          const rest = free.length - i, m = rest === 1 ? 1 : rest === 3 || rest > 4 ? 3 : 2, set = free.slice(i, i += m), R = set.map(S.ratio), g = 13;
-          let boxes, tall;
-          if (m === 1) {
-            // 橫的放大置中；直的配很短的文字時，像貼在文字下面，稍微偏一邊
-            const w = R[0] > 1.15 ? Math.min(W * .95, 330 * R[0]) : Math.min(W * .62, 300 * R[0]), left = R[0] > 1.15 ? (W - w) / 2 : side ? W * .03 : W * .97 - w;
-            if (R[0] <= 1.15) side = !side;
-            tall = w / R[0]; boxes = [[left, 0, w]];
-          } else if (m === 2) {
-            tall = Math.min(235, (W - g) / (R[0] + R[1])); const a = tall * R[0], left = (W - a - g - tall * R[1]) / 2, d = chance(set[0], 7) < .5 ? 5 : -5;
-            boxes = [[left, 5 - d, a], [left + a + g, 5 + d, tall * R[1]]]; tall += 10; // 一高一低
-          } else {
-            const k = 1 / R[1] + 1 / R[2]; tall = Math.min(340, (W - g + g / k) / (R[0] + 1 / k));
-            const a = tall * R[0], b = (tall - g) / k, left = (W - a - b - g) / 2, flip = chance(set[0], 7) < .5;
-            boxes = flip ? [[left + b + g, 0, a], [left, 0, b], [left, b / R[1] + g, b]] : [[left, 0, a], [left + a + g, 0, b], [left + a + g, b / R[1] + g, b]];
-          }
-          const band = snap(tall + 28), top = fit(0, y + (band - tall) / 2, W, tall); // 上下留白一樣多
-          boxes.forEach(([left, dy, w], q) => paste(set[q], m === 1 ? 'both' : left + w / 2 < W / 2 ? 'tl' : 'tr', left, top + dy, w, 10, m === 1 ? 1 : .8));
-          if (m === 1 && x.songs.length && W - boxes[0][2] > 160) songsAt = top + tall * .5 - 30; // 旁邊的空位剛好放歌
-          y = snap(top + tall + (band - tall) / 2);
-        }
+        songsAt = gallery(free, x.songs.length > 0);
       }
       // 歌曲和連結
       let low = y;
@@ -1124,6 +1156,8 @@ function makeLeaf(day) {
       }
       y = low;
     });
+    const last = after ? list.flatMap(x => x.photos).filter(p => !deco.photos[p]) : [];
+    if (last.length) { y = snap(y + (y ? lh * .8 : 0)); gallery(last, false); }
     lines.replaceChildren(...out);
     field.style.height = `${Math.max(y, ...solid.map(b => b.y + b.h), ...soft.map(b => b.y + b.h))}px`;
   }
@@ -1133,7 +1167,7 @@ function makeLeaf(day) {
   paper.addEventListener('click', ev => { if (!ev.target.closest('.print, .slip, .sticker')) $('#book').classList.toggle('quiet'); });
   const leaf = Object.assign(el, { scroll, day, deco, lay, field, items, W, list });
   // 手寫字體是用到才下載，到齊後字寬會變，要重排一次
-  loadHand().then(() => document.fonts.load(`${fs}px ${cs.fontFamily}`, runs.flat().map(x => x[0]).join('') || '日')).then(f => { if (f.length && el.isConnected) { widths = new Map(); lay(); } }, () => {});
+  loadHand().then(() => document.fonts.load(`${cs.fontWeight} ${fs}px ${cs.fontFamily}`, runs.flat().map(x => x[0]).join('') || '日')).then(f => { if (f.length && el.isConnected) { widths = new Map(); lay(); } }, () => {});
   return leaf;
 }
 
@@ -1412,6 +1446,7 @@ gesture($('#book'), {
 $('#book').addEventListener('keydown', e => { if (e.key === 'ArrowRight') leafTo(1); if (e.key === 'ArrowLeft') leafTo(-1); });
 $('#book').addEventListener('close', () => {
   if ($('#book').open) return; // 又馬上打開了
+  reading(false);
   endTurn(); release(false); stopSong();
   const day = book.leaf?.day;
   $('#book').replaceChildren(); book.leaf = null;
@@ -1421,23 +1456,47 @@ $('#book').addEventListener('close', () => {
 let bookWide = 0;
 addEventListener('resize', () => { if ($('#book').open && bookWide !== innerWidth) renderBook(); bookWide = innerWidth; });
 
+/** 裝飾面板：字、照片、紙張三頁，邊調邊看得到日記本。 */
+let decoTab = 'type';
 function decorate() {
-  const again = () => renderBook();
+  const again = () => { if (book.leaf) renderBook(); }, dlg = $('#sheet');
   const row = (name, el, sub) => h('div.line', {}, h('div', {}, h('b', {}, name), sub), el);
-  const TAPES = [['mint', '薄荷'], ['butter', '奶油'], ['rose', '玫瑰'], ['sky', '天空'], ['lilac', '丁香'], ['kraft', '牛皮紙'], ['mix', '混搭'], ['none', '不用膠帶']];
-  const dots = h('div.swatches', { role: 'radiogroup', 'aria-label': '紙膠帶顏色' });
-  const paint = () => dots.replaceChildren(...TAPES.map(([v, name]) => h('button', { role: 'radio', 'aria-label': name, 'aria-checked': String(prefs.get('tape') === v), 'data-tape': v, onclick: () => { prefs.set('tape', v); paint(); if (book.leaf) renderBook(); } })));
-  paint();
-  $('#sheet').classList.add('deco');
-  sheet(h('h2', {}, '裝飾'),
-    row('紙色', segment('紙的顏色', 'tone', [['auto', '自動'], ['cream', '米色'], ['white', '白'], ['black', '黑']])),
-    row('紙膠帶', dots),
-    h('div.line.wide', {}, h('div', {}, h('b', {}, '字體')), segment('日記本字體', 'hand', [['b', '落雁'], ['c', '清松'], ['a', '芫荽'], ['own', '自訂'], ['same', '同記錄']], () => { again(); keepHand(); }, v => ownFirst(v, () => { prefs.set('hand', 'own'); again(); decorate(); })), h('small', { id: 'handinfo' })),
-    row('字的大小', segment('日記本字的大小', 'bsize', [['s', '小'], ['m', '標準'], ['l', '大']], again)),
-    row('格線', segment('格線', 'paper', [['dots', '點點'], ['lines', '橫線'], ['plain', '空白']])),
-    row('摘句', segment('摘句樣式', 'mark', [['line', '底線'], ['marker', '螢光筆']])));
+  const block = (name, el) => [h('h3', {}, name), el];
+  const sizes = (label, key) => segment(label, key, [['xs', '', 12, '最小'], ['s', '', 13.5, '小'], ['m', '預設', 15.5, '預設'], ['l', '', 17.5, '大'], ['xl', '', 20, '最大']].map(([v, sub, px, name]) => [v, sub && h('small', {}, sub), h('i.zi', { style: `font-size:${px}px` }, '字'), name]), again);
+  const weights = (label, key) => segment(label, key, [['thin', '細'], ['normal', '標準'], ['bold', '粗']], again);
+  const TAPES = [['kraft', '牛皮紙'], ['butter', '奶油'], ['rose', '玫瑰'], ['mint', '薄荷'], ['sky', '天空'], ['lilac', '丁香'], ['mix', '混搭'], ['none', '不用膠帶']];
+  const tapeName = h('small', {}), sayTape = () => { tapeName.textContent = TAPES.find(t => t[0] === prefs.get('tape'))[1]; };
+  const PAGES = {
+    type: () => [
+      ...block('字體', segment('日記本字體', 'hand', [['b', '落雁'], ['c', '清松'], ['a', '芫荽'], ['own', '自訂'], ['same', '同記錄']], () => { again(); keepHand(); }, v => ownFirst(v, () => { prefs.set('hand', 'own'); again(); decorate(); }))), h('small.fine', { id: 'handinfo' }),
+      ...block('標題大小', sizes('標題大小', 'tsize')), ...block('標題粗細', weights('標題粗細', 'tweight')),
+      ...block('內文大小', sizes('內文大小', 'bsize')), ...block('內文粗細', weights('內文粗細', 'bweight')),
+      h('div.group', {}, row('行距', segment('行距', 'lead', [['tight', '緊密'], ['normal', '適中'], ['loose', '寬鬆']], again)),
+        row('摘句', segment('摘句樣式', 'mark', [['line', h('span.eg-line', {}, '底線')], ['marker', h('span.eg-mark', {}, '螢光筆')]])))],
+    photo: () => {
+      sayTape();
+      const day = book.leaf?.day, moved = Object.keys(book.leaf?.deco.photos || {}).length > 0;
+      return [h('div.group', {}, row('照片位置', segment('照片位置', 'place', [['among', '穿插文中'], ['after', '放在文後']], again)),
+        h('div.line.wide', {}, h('div', {}, h('b', {}, '紙膠帶'), tapeName), segment('紙膠帶', 'tape', TAPES.map(([v, name]) => [v, '', h('i.bit', { 'data-tape': v }), name]), () => { sayTape(); again(); }))),
+        h('button.group.reset', { disabled: !moved, onclick: () => {
+          const leaf = book.leaf, old = { ...leaf.deco.photos };
+          const put = photos => { if (book.leaf?.day !== day) return S.saveDay(day, { deco: { photos, stickers: S.entryOf(day).deco.stickers || [] } }); book.leaf.deco.photos = photos; redraw(book.leaf); saveDeco(book.leaf); };
+          put({}); closeSheet(); toast('照片排回原本的位置了', '復原', () => put(old));
+        } }, h('b', {}, '還原這天的照片位置'), h('small', {}, moved ? '移動過或調整過大小的照片會排回原本的位置，貼紙不會動。' : '這天的照片都在原本的位置。'))];
+    },
+    paper: () => [h('div.group', {}, row('紙色', segment('紙的顏色', 'tone', [['auto', '自動'], ['cream', '米色'], ['white', '白'], ['black', '黑']])),
+      row('格線', segment('格線', 'paper', [['dots', '點點'], ['lines', '橫線'], ['plain', '空白']])))],
+  };
+  const pane = h('div.pane'), fill = () => pane.replaceChildren(...PAGES[decoTab]());
+  const tabs = segment('裝飾類別', { get: () => decoTab, set: v => { decoTab = v; } }, [['type', '字'], ['photo', '照片'], ['paper', '紙張']], () => {
+    const from = dlg.offsetHeight; fill(); pane.scrollTop = 0; const to = dlg.offsetHeight;
+    if (!calm.matches && from !== to) dlg.animate([{ height: from + 'px' }, { height: to + 'px' }], { duration: 320, easing: EASE });
+  });
+  fill();
+  dlg.classList.add('deco'); $('#book').classList.add('quiet');
+  sheet(h('h2', {}, '日記本裝飾'), tabs, pane);
 }
-$('#sheet').addEventListener('close', () => $('#sheet').classList.remove('deco'));
+$('#sheet').addEventListener('close', e => { const d = e.currentTarget; if (d.open || !d.classList.contains('deco')) return; d.classList.remove('deco'); $('#book').classList.remove('quiet'); });
 
 /* ---------- 看照片 ---------- */
 // list 是 [照片, 所屬訊息]，左右滑可以看同一天的其他照片
@@ -1530,6 +1589,7 @@ function loadOwn(again = false) {
     const list = await S.loadFonts();
     for (const f of [...document.fonts]) if (f.family.replace(/"/g, '') === 'Diary Own') document.fonts.delete(f);
     for (const f of list) document.fonts.add(await new FontFace('Diary Own', f.data, { weight: list.length < 2 ? '100 900' : f.id === 'b' ? '600 900' : '100 500' }).load());
+    document.documentElement.toggleAttribute('data-pair', list.length > 1);
     // 手寫字體的字常常比較小，量一個字的寬度來補大小
     const g = document.createElement('canvas').getContext('2d'); g.font = '100px "Diary Own"';
     document.documentElement.style.setProperty('--ownz', Math.min(1.25, Math.max(.9, 94 / (g.measureText('我').width || 94))).toFixed(3));
@@ -1552,16 +1612,17 @@ function pickOwn(then) {
 /** 選「自訂」但還沒匯入時，先挑檔案。回傳能不能直接切換。 */
 const ownFirst = (v, then) => v !== 'own' || !!localStorage.getItem(OWN) && (loadOwn(), true) || (pickOwn(then), false);
 
-/** 分段選項：滑塊會滑到選取的項目。options 是 [值, 文字, 圖示元素] */
+/** 分段選項：滑塊會滑到選取的項目。options 是 [值, 文字, 圖示元素, 朗讀名稱]，key 是設定名稱或 { get, set } */
 function segment(label, key, options, onpick = () => {}, allow = () => true) {
-  const at = () => options.findIndex(o => o[0] === prefs.get(key));
+  const box = typeof key === 'string' ? { get: () => prefs.get(key), set: v => prefs.set(key, v) } : key;
+  const at = () => options.findIndex(o => o[0] === box.get());
   const el = h('div.seg', { role: 'radiogroup', 'aria-label': label, style: `--n:${options.length};--i:${at()}` });
   const pick = i => {
     if (!allow(options[i][0])) return;
-    prefs.set(key, options[i][0]); el.style.setProperty('--i', i); mark(); onpick(options[i][0]);
+    box.set(options[i][0]); el.style.setProperty('--i', i); mark(); onpick(options[i][0]);
   };
   const mark = () => [...el.children].forEach((b, i) => { b.setAttribute('aria-checked', i === at()); b.tabIndex = i === at() ? 0 : -1; });
-  el.append(...options.map(([, text, mark], i) => h('button', { role: 'radio', onclick: () => pick(i) }, mark, text)));
+  el.append(...options.map(([, text, mark, name], i) => h('button', { role: 'radio', 'aria-label': name, onclick: () => pick(i) }, mark, text)));
   el.addEventListener('keydown', e => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
     if (step) { e.preventDefault(); const i = (at() + step + options.length) % options.length; pick(i); el.children[i].focus(); }
