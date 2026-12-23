@@ -770,10 +770,21 @@ function card(e) {
   // 文字和照片分成不同按鈕：點文字開日記，點照片看大圖，照片列才能順順地橫滑
   const open = (...kids) => h('button.open', { onclick: () => openDay(e.day) }, ...kids);
   const photo = p => h('button', { 'aria-label': '看照片', onclick: () => view(p, photosOf(e)) }, pic(p));
-  /** 一張放左邊、文字在右邊繞；兩張並排；三張一大兩小；四張以上單排橫滑。 */
-  const album = photos => photos.length === 1 ? h('div.single', {}, photo(photos[0])) : photos.length < 4 ? h('div' + (photos.length === 2 ? '.duo' : '.trio'), {}, photos.map(photo)) : strip(photos, photo, 150);
-  const body = pieces(e).map(({ id, label, text, photos, songs, links }) => h('div.part' + (photos.length === 1 && text ? '.solo' : '') + (text ? '' : '.bare') + (label ? '' : '.cont'), { id },
-    photos.length === 1 && text ? [label && h('span.when', {}, label), photo(photos[0]), h('div.around', { role: 'button', tabindex: '0', onclick: () => openDay(e.day), onkeydown: ev => { if (ev.key === 'Enter') openDay(e.day); } }, h('p.body', {}, ...mark.words(text)))]
+  const all = pieces(e), flush = all.filter(x => x.photos.length).length === 1; // 整天只有一組照片才靠最左邊，否則對齊文字
+  /** 兩張並排同高；三張左邊一大、右邊兩小；四張以上單排橫滑。都照原比例，不裁切。 */
+  const album = photos => {
+    const n = photos.length, R = photos.map(S.ratio), made = () => photos.map((p, i) => { const b = photo(p); b.style.aspectRatio = R[i]; return b; });
+    if (n === 1) return h('div.single', { style: `max-width:${Math.round(Math.min(300, 230 * R[0]))}px` }, made());
+    if (n > 3) return strip(photos, photo, 150);
+    if (n === 2) { const b = made(); b.forEach((x, i) => { x.style.flex = `${R[i]} 1 0`; }); return h('div.duo', { style: `max-width:${Math.round(250 * (R[0] + R[1]) + 6)}px` }, b); }
+    // 解出高度 h，讓左邊那張和右邊兩張疊起來剛好一樣高、寬度剛好填滿
+    const W = Math.max(200, $('#cards').clientWidth - 32 - (flush ? 0 : 58)), g = 6, k = 1 / R[1] + 1 / R[2];
+    const hgt = Math.min(340, (W - g + g / k) / (R[0] + 1 / k)), a = hgt * R[0], b = (hgt - g) / k, [x, y, z] = made();
+    return h('div.trio', { style: `max-width:${(a + b + g).toFixed(1)}px;grid-template-columns:${a.toFixed(1)}fr ${b.toFixed(1)}fr` }, x, h('div', {}, y, z));
+  };
+  const solo = p => { const b = photo(p), q = S.ratio(p); b.style.aspectRatio = q; b.style.width = `min(${q > 1.15 ? 50 : 42}%, ${Math.round(230 * q)}px)`; return b; };
+  const body = all.map(({ id, label, text, photos, songs, links }) => h('div.part' + (photos.length === 1 && text ? '.solo' : '') + (flush && photos.length ? '.flush' : '') + (text ? '' : '.bare') + (label ? '' : '.cont'), { id },
+    photos.length === 1 && text ? [label && h('span.when', {}, label), solo(photos[0]), h('div.around', { role: 'button', tabindex: '0', onclick: () => openDay(e.day), onkeydown: ev => { if (ev.key === 'Enter') openDay(e.day); } }, h('p.body', {}, ...mark.words(text)))]
       : [(label || text) && open(label && h('span.when', {}, label), text && h('p.body', {}, ...mark.words(text))), photos.length > 0 && album(photos)],
     songs.length > 0 && h('div.songs', {}, songs.map(songOf)),
     links.length > 0 && h('div.urls', {}, linksIn(links))));
