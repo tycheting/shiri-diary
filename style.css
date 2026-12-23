@@ -407,11 +407,10 @@ a.meta:active { opacity: .6; }
 #tray .chip > i { width: 56px; height: 56px; border-radius: 9px; flex: none; }
 
 /* 日記本：整個螢幕就是一頁紙 */
-:root { --page: light-dark(#f6f1e5, #1f1f1d); --pen: light-dark(#2b2924, #e9e7e1); --soft: light-dark(#7d7d79, #a19f98); --rule: light-dark(#0000000f, #ffffff12); --tape: light-dark(#bd8a57, #94704a); --bk: 13.8px; --lead: 1.6; --lh: round(calc(var(--bk) * var(--lead)), 1px); --tk: 18.2px; --hand: "Diary Hand B", "Diary Hand A", "PingFang TC", sans-serif; --hz: 1.17; --thick: .22px;
+:root { --page: light-dark(#f6f1e5, #1f1f1d); --pen: light-dark(#2b2924, #e9e7e1); --soft: light-dark(#7d7d79, #a19f98); --rule: light-dark(#0000000f, #ffffff12); --tape: light-dark(#c3996f, #96745a); --bk: 13.8px; --lead: 1.6; --lh: round(calc(var(--bk) * var(--lead)), 1px); --tk: 18.2px; --hand: "Diary Hand B", "Diary Hand A", "PingFang TC", sans-serif; --hz: 1.17; --thick: .22px;
   /* 手寫字體只有一種粗細：粗是描一圈墨，細是描一圈紙色把筆畫削薄 */
   --thin: 0px currentColor; --bw: 400; --tw: 400; --bs: var(--thick) currentColor; --ts: calc(var(--thick) + .1px) currentColor; }
-[data-tape=mint] { --tape: #9fb993; } [data-tape=butter] { --tape: #ead8ae; } [data-tape=rose] { --tape: #d0908f; } [data-tape=sky] { --tape: #93add0; } [data-tape=lilac] { --tape: #ada4c6; } [data-tape=kraft] { --tape: light-dark(#bd8a57, #94704a); }
-[data-tape] { --fiber: var(--washi, none); } [data-tape=kraft] { --fiber: var(--streak, none); }
+[data-tape=mint] { --tape: #a0b496; } [data-tape=butter] { --tape: #e8ddbf; } [data-tape=rose] { --tape: #c89899; } [data-tape=sky] { --tape: #93a9c7; } [data-tape=lilac] { --tape: #aba5bc; } [data-tape=kraft] { --tape: light-dark(#c3996f, #96745a); }
 [data-hand=a] { --hand: "Diary Hand A", "Kaiti TC", "PingFang TC", sans-serif; --hz: 1; --thick: 0px; --thin: .2px var(--page); }
 [data-hand=c] { --hand: "Diary Hand C", "Diary Hand B", "Diary Hand A", "PingFang TC", sans-serif; --hz: 1.12; --thick: .16px; }
 [data-hand=own] { --hand: "Diary Own", "Diary Hand A", "PingFang TC", sans-serif; --hz: var(--ownz, 1); --thick: 0px; --thin: .2px var(--page); }
@@ -480,8 +479,8 @@ a.meta:active { opacity: .6; }
 .print { position: absolute; display: block; box-shadow: 0 1px 3px light-dark(#00000017, #0006); }
 .print img { width: 100%; height: 100%; }
 .print:active { scale: .98; }
-.tape, .slip .disc::after, .bit { background: var(--fiber) var(--at, 0) 0 / 80px 32px, var(--tape); clip-path: polygon(0 0, 97% 2%, 100% 14%, 98% 30%, 99.5% 52%, 98% 74%, 100% 98%, 60% 100%, 7% 98%, 5% 66%, 3% 40%, 2% 18%); }
-.tape { position: absolute; width: 38px; height: 15px; opacity: .86; }
+.tape, .slip .disc::after, .bit { background: var(--washi, none) var(--at, 0) 0 / 96px 32px, var(--tape); clip-path: polygon(0 4%, 12% 2%, 26% 4%, 41% 1%, 58% 3%, 74% 0, 88% 2%, 96% 0, 99.5% 4%, 100% 14%, 98.4% 26%, 98% 40%, 98.8% 54%, 98.2% 68%, 99.6% 84%, 99.4% 96%, 86% 98%, 70% 97%, 52% 100%, 36% 98%, 20% 100%, 8% 99%, 7% 84%, 5.4% 66%, 4.6% 46%, 2.6% 26%); }
+.tape { position: absolute; width: 38px; height: 15px; opacity: .82; }
 .tape.top { left: 50%; top: -8px; margin-left: -18px; }
 .tape.tl { left: -15px; top: -4px; } .tape.br { right: -15px; bottom: -4px; }
 .tape.tr { right: -15px; top: -4px; } .tape.bl { left: -15px; bottom: -4px; }
@@ -588,8 +587,8 @@ html:not(.locked) #lock[open]:not(.closing) { animation: rise .36s var(--ios); }
 #sheet.deco .wide { flex-wrap: wrap; row-gap: 8px; padding: 12px 8px 8px 16px; }
 #sheet.deco .wide .seg { flex: 1 0 100%; margin-left: -8px; width: calc(100% + 8px); }
 #sheet.deco .wide > div:first-child { display: flex; align-items: baseline; gap: 8px; }
-.bit { width: 31px; height: 12.500px; rotate: -3deg; }
-.bit[data-tape=mix] { background: var(--washi) 0 0 / 80px 32px, linear-gradient(90deg, #bd8a57 25%, #93add0 0 50%, #d0908f 0 75%, #9fb993 0); }
+.bit { width: 31px; height: 12.500px; rotate: -2deg; }
+.bit[data-tape=mix] { background: var(--washi, none) 0 0 / 96px 32px, linear-gradient(90deg, #c3996f 25%, #93a9c7 0 50%, #c89899 0 75%, #a0b496 0); }
 .bit[data-tape=none] { width: 19px; height: 19px; rotate: 0deg; clip-path: none; border-radius: 50%; background: linear-gradient(135deg, #0000 46%, var(--faint) 0 54%, #0000 0); box-shadow: inset 0 0 0 1.5px var(--faint); }
 .eg-line { text-decoration: underline 1px; text-underline-offset: 4px; }
 .eg-mark { padding: 0 3px; background: linear-gradient(#0000 45%, color-mix(in srgb, var(--tape) 55%, #0000) 0 90%, #0000 0); }

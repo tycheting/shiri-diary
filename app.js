@@ -143,9 +143,13 @@ function dragToClose(d, axis) {
 }
 for (const [id, axis] of [['#settings', 'y'], ['#songs', 'y'], ['#sheet', 'y'], ['#viewer', 'y'], ['#day', 'x'], ['#search', 'x']]) dragToClose($(id), axis);
 
+const toastBox = $('#toast');
 let toastTimer;
 function toast(text, action, fn) {
-  const t = $('#toast');
+  const t = toastBox;
+  // 對話框開著時，框外的東西都點不到。放進最上面的對話框，「復原」才按得到
+  const host = [...document.querySelectorAll('dialog[open]:not(.closing)')].at(-1) || document.body;
+  if (t.parentNode !== host) host.append(t);
   clearTimeout(toastTimer);
   t.replaceChildren(text, action ? h('button', { onclick: () => { t.hidePopover(); fn(); } }, action) : '');
   if (t.matches(':popover-open')) t.hidePopover(); // 重新開啟才會疊在最上層的對話框之上
@@ -153,7 +157,7 @@ function toast(text, action, fn) {
   if ($('#book').open && !$('#cut').open) t.style.setProperty('--lift', `${$('#book .tray2').hidden ? 84 : 172}px`);
   else t.style.setProperty('--lift', tab === 'chat' && !document.querySelector('dialog[open]:not(.closing)') ? `${$('#composer').offsetHeight + 6}px` : 'calc(84px + var(--bottom))');
   t.showPopover();
-  toastTimer = setTimeout(() => t.hidePopover(), action ? 6000 : 2600);
+  toastTimer = setTimeout(() => t.hidePopover(), action ? 3500 : 2200);
 }
 const fail = e => { console.error(e); toast(e?.name === 'QuotaExceededError' ? '儲存空間不足，沒有存進去' : `出了點問題：${e?.message || e}`); };
 
@@ -929,17 +933,14 @@ function noise(W, H, rx, ry) {
   const mean = v.reduce((t, x) => t + x, 0) / v.length, dev = Math.sqrt(v.reduce((t, x) => t + (x - mean) ** 2, 0) / v.length);
   return v.map(x => (x - mean) / dev);
 }
-/** 紙膠帶的紋路：牛皮紙是橫向的纖維，其他顏色是和紙的斑駁。只畫明暗，顏色由 --tape 決定。 */
+/** 紙膠帶的紋路：和紙那種細細的粉狀顆粒，加上很淡的大片深淺和一點橫向纖維。只畫明暗，顏色由 --tape 決定。 */
 function tapeGrain() {
-  const W = 240, H = 96;
-  for (const [name, layers, dark, light] of [['--streak', [[22, 0, 1], [9, 1, .7], [3, 3, .35]], .13, .11], ['--washi', [[5, 4, 1], [2, 1, .75], [14, 1, .45]], .09, .13]]) {
-    const c = document.createElement('canvas'); c.width = W; c.height = H;
-    const g = c.getContext('2d'), d = g.createImageData(W, H), sum = new Float32Array(W * H);
-    for (const [rx, ry, amp] of layers) noise(W, H, rx, ry).forEach((v, i) => { sum[i] += v * amp; });
-    sum.forEach((s, i) => { d.data.set(s > 0 ? [255, 252, 244, Math.min(110, s * light * 255)] : [70, 45, 25, Math.min(110, -s * dark * 255)], i * 4); });
-    g.putImageData(d, 0, 0);
-    document.documentElement.style.setProperty(name, `url(${c.toDataURL()})`);
-  }
+  const W = 288, H = 96, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'), d = g.createImageData(W, H), sum = new Float32Array(W * H);
+  for (const [rx, ry, amp] of [[1, 1, .8], [2, 0, .45], [3, 2, .5], [14, 8, .6]]) noise(W, H, rx, ry).forEach((v, i) => { sum[i] += v * amp; });
+  sum.forEach((s, i) => { d.data.set(s > 0 ? [255, 253, 248, Math.min(90, s * 22)] : [62, 50, 44, Math.min(90, -s * 17)], i * 4); });
+  g.putImageData(d, 0, 0);
+  document.documentElement.style.setProperty('--washi', `url(${c.toDataURL()})`);
 }
 /** 紙質感（畫成最明顯的樣子，深淺由樣式的 --g 決定）：做一小塊凹凸的紙面，從左上打光，再撒幾根很淡的纖維。四邊接得起來，可以一直重複。 */
 function grain() {
@@ -1909,7 +1910,7 @@ function unlock() { document.documentElement.classList.remove('locked', 'veiled'
 function askCode() { keypad({ title: '輸入密碼', note: lockInfo().forgot ? '已申請重設密碼，輸入正確密碼就會取消' : '', forgot: forgotCode, enter: async code => (await tryCode(code)) && (unlock(), true) }); }
 function lockNow() {
   if (!lockInfo() || locked()) return;
-  document.activeElement?.blur(); stopSong(); if ($('#toast').matches(':popover-open')) $('#toast').hidePopover();
+  document.activeElement?.blur(); stopSong(); if (toastBox.matches(':popover-open')) toastBox.hidePopover();
   document.documentElement.classList.add('locked'); reading(false); askCode(); raiseLock();
 }
 /** 忘記密碼：等一天才能重設，別人拿到手機也沒辦法馬上打開。 */
