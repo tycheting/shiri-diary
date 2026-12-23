@@ -196,6 +196,7 @@ $('#tab-log').onclick = () => show('log');
 function refresh() {
   tab === 'chat' ? renderChat() : renderLog();
   if ($('#day').open && !$('#day').contains(document.activeElement?.closest('textarea'))) renderDay(); // 正在寫的時候不重畫，免得游標跑掉
+  if ($('#book').open) renderBook();
 }
 
 /* ---------- 歌曲卡片與試聽 ---------- */
@@ -736,33 +737,41 @@ function parts(list) {
   const single = by.size < 2;
   return groups.flatMap(([label, x]) => x.map((m, i) => [single || i ? '' : label, m]));
 }
+const tidy = t => t.replace(/\n{2,}/g, '\n').trim();
+/** 摘句在內文裡畫重點，只畫第一次出現的地方。hit() 回報內文裡有沒有找到。 */
+function marker(quote) {
+  let hit = false;
+  return { hit: () => hit, words(text) {
+    const at = quote && !hit ? text.indexOf(quote) : -1;
+    if (at < 0) return [text];
+    hit = true;
+    return [text.slice(0, at), h('mark', {}, quote), text.slice(at + quote.length)];
+  } };
+}
+/** 一天的內容，一則一段。自己改寫過的內文沒有時間，整篇當成一段。songs、links 是含有歌曲、連結的訊息。 */
+function pieces(e) {
+  const one = (id, label, text, photos, list) => ({ id: 'p' + id, label, text: tidy(text), photos, songs: list.filter(m => m.song), links: list.filter(m => m.links?.length) });
+  const all = e.custom ? [one(e.day, '', e.body, e.photos, e.list)]
+    : parts(e.list).map(([label, m]) => one(m.id, label, m.text, m.photos.filter(p => !e.hidden.has(p)), [m]));
+  return all.filter(x => x.text || x.photos.length || x.songs.length || x.links.length);
+}
 function card(e) {
-  const tidy = t => t.replace(/\n{2,}/g, '\n').trim(), quote = tidy(e.quote);
+  const quote = tidy(e.quote), mark = marker(quote);
   // 文字和照片分成不同按鈕：點文字開日記，點照片看大圖，照片列才能順順地橫滑
   const open = (...kids) => h('button.open', { onclick: () => openDay(e.day) }, ...kids);
   const photo = p => h('button', { 'aria-label': '看照片', onclick: () => view(p, photosOf(e)) }, pic(p));
-  let marked = false; // 摘句在內文裡畫重點；內文找不到才另外列出
-  const words = text => {
-    const at = quote && !marked ? text.indexOf(quote) : -1;
-    if (at < 0) return [text];
-    marked = true;
-    return [text.slice(0, at), h('mark', {}, quote), text.slice(at + quote.length)];
-  };
-  const part = (id, label, text, photos, songs, links) => (text || photos.length > 0 || songs.length > 0 || links.length > 0) && h('div.part' + (text ? '' : '.bare') + (label ? '' : '.cont'), { id },
-    (label || text) && open(label && h('span.when', {}, label), text && h('p.body', {}, ...words(text))),
+  const body = pieces(e).map(({ id, label, text, photos, songs, links }) => h('div.part' + (text ? '' : '.bare') + (label ? '' : '.cont'), { id },
+    (label || text) && open(label && h('span.when', {}, label), text && h('p.body', {}, ...mark.words(text))),
     photos.length > 0 && strip(photos, photo, photos.length === 1 ? 130 : 150),
     songs.length > 0 && h('div.songs', {}, songs.map(songOf)),
-    links.length > 0 && h('div.urls', {}, links));
-  const songsIn = list => list.filter(m => m.song);
-  const body = e.custom // 自己改寫過的內文沒有時間，整篇顯示
-    ? [part('p' + e.day, '', tidy(e.body), e.photos, songsIn(e.list), linksIn(e.list))]
-    : parts(e.list).map(([label, m]) => part('p' + m.id, label, tidy(m.text), m.photos.filter(p => !e.hidden.has(p)), songsIn([m]), linksIn([m])));
+    links.length > 0 && h('div.urls', {}, linksIn(links))));
   const title = tidy(e.title) || quote;
   const sum = [e.list.length && `${e.list.length} 則`, e.photos.length && `${e.photos.length} 張照片`, e.songs.length && `${e.songs.length} 首歌`, e.links.length && `${e.links.length} 個連結`].filter(Boolean).join(' · ');
   return h('div.card', { id: 'c' + e.day },
     open(h('header', {}, dateMark(e.day), h('h2' + (title ? '' : '.sum'), {}, title || sum), icon('right')),
-      quote && !marked && quote !== title && h('p.quote', {}, quote)),
-    ...body.filter(Boolean));
+      quote && !mark.hit() && quote !== title && h('p.quote', {}, quote)),
+    iconBtn('book', '以日記本閱讀', () => openBook(e.day)),
+    ...body);
 }
 const linksIn = list => list.flatMap(m => (m.links || []).map(l => hold(linkCard(l), () => msgMenu(m))));
 const songList = e => e.songs.length > 0 && h('div.songs', {}, e.list.filter(m => m.song).map(m => songOf(m)));
@@ -823,7 +832,7 @@ function renderDay() {
   const merge = add => S.saveDay(e.day, { body: add ? [body.value.trim(), S.autoBody(e.fresh)].filter(Boolean).join('\n\n') : body.value, bodyAt: Date.now() }).then(renderDay).catch(fail);
 
   dlg.replaceChildren(
-    h('div.bar', {}, iconBtn('left', '返回', () => dismiss(dlg)), h('button.pill', { onclick: () => writeFor(e.day) }, e.day === S.today() ? '再寫一則' : '補記')),
+    h('div.bar', {}, iconBtn('left', '返回', () => dismiss(dlg)), h('span.end', {}, pieces(e).length > 0 && iconBtn('book', '以日記本閱讀', () => openBook(e.day)), h('button.pill', { onclick: () => writeFor(e.day) }, e.day === S.today() ? '再寫一則' : '補記'))),
     h('div.inner', {},
       h('p.date', {}, h('b', {}, String(d.getDate())), `${d.getFullYear()}年${d.getMonth() + 1}月　週${WEEK[d.getDay()]}`),
       title,
@@ -842,6 +851,168 @@ function pickQuote(e) {
   const set = quote => S.saveDay(e.day, { quote }).then(refresh).catch(fail);
   sheet(h('h2', {}, '挑一句'), ...lines.map(l => option(l, () => set(l))), e.quote && option('不要摘句', () => set(''), '.danger'));
 }
+
+/* ---------- 日記本 ---------- */
+// 一天一頁，左邊是書背。往左滑翻到後一天，往右滑翻回前一天
+const book = { days: [], i: 0, leaf: null, turn: null };
+/** 每張照片固定的「隨機」角度和膠帶位置，重開時不會變。n 取不同的數字。 */
+const chance = (id, n) => { let x = 2166136261 ^ n; for (const c of id) x = Math.imul(x ^ c.charCodeAt(0), 16777619); return ((x ^ x >>> 13) >>> 0) % 1000 / 1000; };
+
+function openBook(day) {
+  if (!$('#hand')) document.head.append(h('link', { id: 'hand', rel: 'stylesheet', href: 'hand.css' }));
+  book.days = [...S.entries().values()].filter(e => pieces(e).length).map(e => e.day).sort();
+  book.i = Math.max(0, book.days.indexOf(day));
+  const dlg = $('#book');
+  dlg.replaceChildren(
+    h('div.bar', {}, iconBtn('x', '關閉日記本', () => dismiss(dlg)), iconBtn('brush', '裝飾', decorate)),
+    h('div.stage'),
+    h('div.foot2', {}, h('button', { onclick: () => leafTo(-1) }, icon('left'), h('span')), h('button', { onclick: () => leafTo(1) }, h('span'), icon('right'))));
+  present(dlg);
+  renderBook(true);
+  keepHand();
+}
+/** 背景把選用的手寫字體存完整，沒網路時才不會缺字。 */
+const keepHand = () => { const f = prefs.get('hand'); if (f !== 'same') return fetchFont(p => { const i = $('#handinfo'); if (i) i.textContent = `下載中 ${Math.round(p * 100)}%`; }, 'hand.css', `hand-${f}-`, 'shiri-hand-' + f).then(() => { const i = $('#handinfo'); if (i) i.textContent = ''; }, () => {}); };
+
+function renderBook(fresh = false) {
+  endTurn();
+  const old = book.days[book.i];
+  if (!fresh) {
+    book.days = [...S.entries().values()].filter(e => pieces(e).length).map(e => e.day).sort();
+    if (!book.days.length) return $('#book').close();
+    const at = book.days.indexOf(old); book.i = at < 0 ? Math.min(book.i, book.days.length - 1) : at;
+  }
+  const top = fresh ? 0 : book.leaf?.scroll.scrollTop || 0;
+  $('#book .stage').replaceChildren();
+  book.leaf = makeLeaf(book.days[book.i]);
+  book.leaf.scroll.scrollTop = top;
+  footer();
+}
+function footer() {
+  const short = k => { if (!k) return ''; const d = S.dateOf(k); return `${d.getMonth() + 1}/${d.getDate()}`; };
+  [...$('#book .foot2').children].forEach((b, n) => {
+    const k = book.days[book.i + (n ? 1 : -1)];
+    b.style.visibility = k ? '' : 'hidden'; b.querySelector('span').textContent = short(k); b.setAttribute('aria-label', k ? `翻到${dayLabel(k)}` : '');
+  });
+  // 前後兩天的照片先讀好，翻過去才不會空白
+  for (const n of [-1, 1]) if (book.days[book.i + n]) for (const p of S.entryOf(book.days[book.i + n]).photos.slice(0, 6)) S.photoUrl(p).catch(() => {});
+}
+
+function makeLeaf(day) {
+  const e = S.entryOf(day), d = S.dateOf(day), quote = tidy(e.quote), mark = marker(quote);
+  const paper = h('div.paper'), scroll = h('div.turnable', {}, paper), el = h('div.leaf', {}, scroll, h('i.shade'));
+  $('#book .stage').append(el);
+  const cs = getComputedStyle(paper), W = paper.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), lh = parseFloat(cs.lineHeight);
+
+  const print = (p, w, hgt, crowd) => {
+    const kind = crowd ? 0 : Math.floor(chance(p, 1) * 3), // 並排時只貼上緣，膠帶才不會疊在一起
+      tilt = (chance(p, 2) - .5) * 5, a = Math.round((chance(p, 3) - .5) * 14);
+    // 膠帶跨過照片邊緣貼到紙上：上緣正中，或是兩個對角
+    const tapes = kind === 0 ? [h('i.tape.top', { style: `rotate:${a}deg` })] : kind === 1 ? [h('i.tape.tl', { style: `rotate:${-42 + a}deg` }), h('i.tape.br', { style: `rotate:${-42 + a / 2}deg` })] : [h('i.tape.tr', { style: `rotate:${40 + a}deg` }), h('i.tape.bl', { style: `rotate:${40 + a / 2}deg` })];
+    return h('button.print', { 'aria-label': '看照片', style: `width:${w}px;height:${hgt}px;rotate:${tilt.toFixed(2)}deg`, onclick: () => view(p, photosOf(e)) }, pic(p), ...tapes);
+  };
+  let side = chance(day, 4) < .5;
+  const photos = list => {
+    if (!list.length) return null;
+    if (list.length === 1 && S.ratio(list[0]) < 2.2) {
+      const r = S.ratio(list[0]), w = Math.min(W * (r > 1.15 ? .56 : r > .85 ? .48 : .42), 250 * r);
+      side = !side;
+      return h('div.snap.float' + (side ? '.r' : '.l'), {}, print(list[0], w, w / r));
+    }
+    const rows = Math.ceil(list.length / 3), out = [];
+    for (let i = 0, k = 0; k < rows; k++) {
+      const n = Math.ceil((list.length - i) / (rows - k)), row = list.slice(i, i += n);
+      const hgt = Math.min(210, (W - 14 * (n - 1)) / row.reduce((s, p) => s + S.ratio(p), 0));
+      out.push(h('div.snap.spread', {}, row.map(p => print(p, hgt * S.ratio(p), hgt, row.length > 1))));
+    }
+    return out;
+  };
+  const title = tidy(e.title) || '';
+  const body = pieces(e).map(x => {
+    const pics = photos(x.photos), beside = pics && !Array.isArray(pics);
+    return h('section', {}, beside && pics,
+      (x.label || x.text) && h('p', {}, x.label && h('span.when', {}, x.label), ...x.text ? mark.words(x.text) : []),
+      !beside && pics,
+      x.songs.map(m => h('div.snap.slip', {}, songCard(m.song))),
+      x.links.flatMap(m => m.links).map(l => h('div.snap.slip', {}, linkCard(l))));
+  });
+  paper.append(
+    h('header', {}, h('b', {}, `${d.getMonth() + 1}.${d.getDate()}`), h('span', {}, `星期${WEEK[d.getDay()]}`), h('span', {}, String(d.getFullYear()))),
+    ...title ? [h('h1', {}, title)] : [], ...quote && !mark.hit() ? [h('p.q', {}, h('mark', {}, quote))] : [], ...body);
+  // 每一塊的高度補成行高的整數倍，文字才會一直寫在格線上
+  for (const s of paper.querySelectorAll('.snap')) {
+    const full = s.getBoundingClientRect().height + parseFloat(getComputedStyle(s).marginTop);
+    s.style.marginBottom = `${(Math.ceil((full + 2) / lh) * lh - full).toFixed(2)}px`;
+  }
+  return Object.assign(el, { scroll });
+}
+
+/* 翻頁：turn = { dir, page, other, p }。p 從 0 到 1，page 是正在轉動的那一頁 */
+function startTurn(dir) {
+  endTurn(book.turn?.done); // 上一頁還在翻就先翻完
+  const day = book.days[book.i + dir];
+  if (!day) return false;
+  const other = makeLeaf(day), page = dir > 0 ? book.leaf : other;
+  page.classList.add('moving'); (dir > 0 ? other : book.leaf).classList.add('under');
+  book.turn = { dir, other, page, under: dir > 0 ? other : book.leaf, p: 0 };
+  setTurn(0);
+  return true;
+}
+function setTurn(p) {
+  const t = book.turn; t.p = Math.min(1, Math.max(0, p));
+  const open = t.dir > 0 ? t.p : 1 - t.p; // 0 攤平，1 翻過書背
+  t.page.style.transform = `rotateY(${-open * 112}deg) skewY(${-Math.sin(open * Math.PI) * 2.5}deg)`;
+  t.page.style.setProperty('--s', Math.sin(open * Math.PI / 2) * .5);
+  t.under.style.setProperty('--s', (1 - open) * .34);
+}
+/** 結束翻頁並清理。done：真的翻過去了。 */
+function endTurn(done = false) {
+  const t = book.turn; if (!t) return;
+  cancelAnimationFrame(t.raf); book.turn = null;
+  if (done) { book.leaf.remove(); book.leaf = t.other; book.i += t.dir; } else t.other.remove();
+  book.leaf.classList.remove('moving', 'under'); book.leaf.style.transform = ''; book.leaf.style.removeProperty('--s');
+  if (done) footer();
+}
+function settleTurn(done, v = 0) {
+  const t = book.turn; if (!t) return;
+  t.done = done;
+  if (calm.matches) return endTurn(done);
+  const from = t.p, to = done ? 1 : 0, ms = Math.max(180, Math.min(520, Math.abs(to - from) * 560 / (1 + Math.abs(v) * 1.5))), t0 = performance.now();
+  const tick = now => {
+    if (book.turn !== t) return;
+    const k = Math.min(1, Math.max(0, (now - t0) / ms)), ease = 1 - (1 - k) ** 3;
+    setTurn(from + (to - from) * ease);
+    if (k < 1) t.raf = requestAnimationFrame(tick); else endTurn(done);
+  };
+  t.raf = requestAnimationFrame(tick);
+}
+function leafTo(dir) { if (startTurn(dir)) settleTurn(true); }
+gesture($('#book'), {
+  begin(dx, dy, s, e) { return Math.abs(dx) > Math.abs(dy) * 1.2 && !!e.target.closest('.stage') && startTurn(dx < 0 ? 1 : -1); },
+  move(dx) { if (book.turn) setTurn(-dx * book.turn.dir / ($('#book .stage').clientWidth * .85)); },
+  end(dx, dy, vx) { const t = book.turn; if (t) { const v = -vx * t.dir; settleTurn(v > .3 || (t.p > .4 && v > -.3), v); } },
+});
+$('#book').addEventListener('keydown', e => { if (e.key === 'ArrowRight') leafTo(1); if (e.key === 'ArrowLeft') leafTo(-1); });
+$('#book').addEventListener('close', () => { endTurn(); stopSong(); $('#book').replaceChildren(); book.leaf = null; });
+let bookWide = 0;
+addEventListener('resize', () => { if ($('#book').open && bookWide !== innerWidth) renderBook(); bookWide = innerWidth; });
+
+function decorate() {
+  const again = () => renderBook();
+  const row = (name, el, sub) => h('div.line', {}, h('div', {}, h('b', {}, name), sub), el);
+  const TAPES = [['mint', '薄荷'], ['butter', '奶油'], ['rose', '玫瑰'], ['sky', '天空'], ['lilac', '丁香'], ['kraft', '牛皮紙']];
+  const dots = h('div.swatches', { role: 'radiogroup', 'aria-label': '紙膠帶顏色' });
+  const paint = () => dots.replaceChildren(...TAPES.map(([v, name]) => h('button', { role: 'radio', 'aria-label': name, 'aria-checked': String(prefs.get('tape') === v), 'data-tape': v, onclick: () => { prefs.set('tape', v); paint(); } })));
+  paint();
+  $('#sheet').classList.add('deco');
+  sheet(h('h2', {}, '裝飾'),
+    row('紙膠帶', dots),
+    row('字體', segment('日記本字體', 'hand', [['a', '芫荽'], ['b', '落雁'], ['same', '同記錄']], () => { again(); keepHand(); }), h('small', { id: 'handinfo' })),
+    row('字的大小', segment('日記本字的大小', 'bsize', [['s', '小'], ['m', '標準'], ['l', '大']], again)),
+    row('紙張', segment('紙張', 'paper', [['lines', '橫線'], ['dots', '點點'], ['plain', '空白']])),
+    row('摘句', segment('摘句樣式', 'mark', [['marker', '螢光筆'], ['line', '底線']])));
+}
+$('#sheet').addEventListener('close', () => $('#sheet').classList.remove('deco'));
 
 /* ---------- 看照片 ---------- */
 // list 是 [照片, 所屬訊息]，左右滑可以看同一天的其他照片
@@ -934,17 +1105,17 @@ function segment(label, key, options, onpick = () => {}) {
 }
 
 /** 把整套宋體先存起來，沒網路時才不會有字缺漏。 */
-let fontJob;
-function fetchFont(onProgress = () => {}) {
-  if (localStorage.getItem(FONT)) return Promise.resolve();
-  return fontJob ??= (async () => {
-    const files = [...(await (await fetch('font.css')).text()).matchAll(/url\((fonts\/[^)]+)\)/g)].map(m => m[1]);
+const fontJobs = {};
+function fetchFont(onProgress = () => {}, css = 'font.css', only = '', done1 = FONT) {
+  if (localStorage.getItem(done1)) return Promise.resolve();
+  return fontJobs[done1] ??= (async () => {
+    const files = [...(await (await fetch(css)).text()).matchAll(/url\((fonts\/[^)]+)\)/g)].map(m => m[1]).filter(f => f.includes(only));
     let done = 0;
     const work = async () => { for (let f; (f = files.pop());) { const r = await fetch(f); if (!r.ok) throw new Error('字體下載失敗'); await r.arrayBuffer(); onProgress(++done / (done + files.length)); } };
     await Promise.all(Array.from({ length: 6 }, work));
     // 只有離線快取在運作時，下載過的檔案才會留下
-    if (navigator.serviceWorker?.controller) localStorage.setItem(FONT, '1');
-  })().finally(() => { fontJob = null; });
+    if (navigator.serviceWorker?.controller) localStorage.setItem(done1, '1');
+  })().finally(() => { delete fontJobs[done1]; });
 }
 
 $('#settings').addEventListener('close', () => syncComposer()); // 字級可能變了，重算輸入框高度

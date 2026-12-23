@@ -1,6 +1,6 @@
 // 離線快取。改了任何檔案後要把版本號加一，手機才會更新。
-const VERSION = 'shiri-18';
-const FILES = ['./', 'index.html', 'style.css', 'font.css', 'prefs.js', 'app.js', 'store.js', 'manifest.webmanifest', 'icons/180.png', 'icons/192.png', 'icons/512.png'];
+const VERSION = 'shiri-19';
+const FILES = ['./', 'index.html', 'style.css', 'font.css', 'hand.css', 'prefs.js', 'app.js', 'store.js', 'manifest.webmanifest', 'icons/180.png', 'icons/192.png', 'icons/512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));

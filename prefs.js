@@ -1,8 +1,9 @@
 // 外觀設定。放在 <head> 先執行，畫面出現前就套用，避免閃一下。
 (() => {
   const KEY = 'shiri-prefs', root = document.documentElement;
-  const DEFAULTS = { theme: 'auto', font: 'sans', weight: 'normal', size: 'm', links: 'on' };
-  const OK = { theme: ['auto', 'light', 'dark'], font: ['sans', 'serif'], weight: ['normal', 'bold'], size: ['s', 'm', 'l'], links: ['on', 'off'] };
+  const DEFAULTS = { theme: 'auto', font: 'sans', weight: 'normal', size: 'm', links: 'on', hand: 'a', tape: 'mint', paper: 'lines', bsize: 'm', mark: 'marker' };
+  const OK = { theme: ['auto', 'light', 'dark'], font: ['sans', 'serif'], weight: ['normal', 'bold'], size: ['s', 'm', 'l'], links: ['on', 'off'],
+    hand: ['a', 'b', 'same'], tape: ['mint', 'butter', 'rose', 'sky', 'lilac', 'kraft'], paper: ['lines', 'dots', 'plain'], bsize: ['s', 'm', 'l'], mark: ['marker', 'line'] };
   const dark = matchMedia('(prefers-color-scheme: dark)');
   const prefs = { ...DEFAULTS };
   try { const saved = JSON.parse(localStorage.getItem(KEY)) || {}; for (const k in OK) if (OK[k].includes(saved[k])) prefs[k] = saved[k]; } catch {}
