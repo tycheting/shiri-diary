@@ -562,7 +562,8 @@ function writeFor(day) { document.querySelectorAll('dialog[open]').forEach(d => 
 
 /* ---------- 記錄 ---------- */
 const CAL = 'shiri-calendar';
-let anchor, guessed = false, pinned = !!localStorage.getItem(CAL), expanded = localStorage.getItem(CAL) === 'open';
+// calSize：月曆的大小，0 是一週（預設）、1 是兩週、2 是整個月
+let anchor, guessed = false, pinned = !!localStorage.getItem(CAL), calSize = { open: 2, 1: 1, 2: 2 }[localStorage.getItem(CAL)] || 0;
 const monthOf = k => k.slice(0, 7);
 let mode = 'diary'; // 或 'music'
 [...$('#dock').children].forEach((b, i, all) => b.addEventListener('click', () => {
@@ -579,7 +580,7 @@ function renderLog(scroll = false, hop = false) {
   const music = mode === 'music', t = S.today();
   const all = music ? new Map([...S.entries()].filter(([, e]) => e.songs.length)) : S.entries();
   if (scroll === 'auto' && guessed) anchor = t; // 上次是自動挑的日子，重新挑
-  guessed = false;
+  if (scroll) guessed = false;
   anchor ??= t;
   const d = S.dateOf(anchor), first = monthOf(anchor) + '-01';
   const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(), lead = (S.dateOf(first).getDay() + 6) % 7;
@@ -612,7 +613,8 @@ function renderLog(scroll = false, hop = false) {
     h('div.grid.names', {}, [...'一二三四五六日'].map(w => h('span', {}, '週' + w))),
     h('div.weeks', {}, grid),
     h('div.foot', {}, h('button.handle', { 'aria-label': '展開或收合月曆', onclick: () => cal.toggle() }), pin));
-  cal.measure(rows, Math.min(Math.max(row - 1, 0), rows - 2));
+  const thisWeek = () => Math.floor((lead + S.dateOf(t).getDate() - 1) / 7); // 自動停在舊日記時，月曆還是顯示這一週
+  cal.measure(rows, guessed ? thisWeek() : row);
 
   // 今天和選取的日子就算沒有內容，也留一列可以直接寫
   const have = new Set(month.map(e => e.day)), list = month.map(e => [e.day, music ? musicCard(e) : card(e)]);
@@ -630,7 +632,7 @@ function renderLog(scroll = false, hop = false) {
   if (scroll === 'auto' && anchor === t && !have.has(t) && month.length) {
     anchor = month.at(-1).day;
     renderLog(scroll);
-    guessed = true;
+    guessed = true; cal.measure(rows, thisWeek());
     return;
   }
   // 後面的內容不夠長時補一點空白，那天的標題才能停在最上面，不會切到前一天
@@ -638,7 +640,7 @@ function renderLog(scroll = false, hop = false) {
   box.style.setProperty('--tail', `${scroll === 'smooth' ? Math.max(tail, old) : tail}px`); // 滑動時不縮短，畫面才不會先跳一下
   el.scrollIntoView({ block: 'start', behavior: calm.matches ? 'auto' : scroll });
 }
-const keepCalendar = () => pinned ? localStorage.setItem(CAL, expanded ? 'open' : 'closed') : localStorage.removeItem(CAL);
+const keepCalendar = () => pinned ? localStorage.setItem(CAL, calSize) : localStorage.removeItem(CAL);
 
 function moveMonth(n) {
   const d = S.dateOf(anchor), t = S.today(), m = S.keyOf(new Date(d.getFullYear(), d.getMonth() + n, 1, 12));
@@ -651,48 +653,57 @@ function moveMonth(n) {
   for (const el of [$('.weeks'), $('#cards')]) anim(el, { opacity: 0, transform: `translateX(${n * 36}px)` }, 300);
 }
 
-/** 月曆的展開程度 p：0 是兩週，1 是整個月。手指拖多少就展開多少，放手後用彈簧收尾。 */
+/** 月曆的展開程度：y 是比一週多露出幾 px，stops 是一週、兩週、整個月各停在哪裡。手指拖多少就展開多少，放手後用彈簧收尾。 */
 const cal = {
-  p: 0, raf: 0,
-  measure(rows, off) {
+  y: 0, raf: 0,
+  measure(rows, row) {
     const box = $('.weeks'), step = box.querySelector('.cell').getBoundingClientRect().height + 8;
-    Object.assign(this, { box, inner: box.firstChild, step, rows, off, range: Math.max(1, (rows - 2) * step) });
+    // tops：每種大小時，最上面露出的是第幾列。選取的那一週一直都看得到
+    Object.assign(this, { box, inner: box.firstChild, step, rows, row, stops: [0, step, (rows - 1) * step], tops: [row, Math.min(Math.max(row - 1, 0), rows - 2), 0] });
     cancelAnimationFrame(this.raf);
-    this.set(expanded ? 1 : 0);
+    this.set(this.stops[calSize]);
   },
-  set(p) {
-    this.p = p;
-    const q = p < 0 ? p * .12 : p > 1 ? 1 + (p - 1) * .12 : p; // 拉過頭時有阻力
-    this.box.style.height = `${2 * this.step - 8 + q * this.range}px`;
-    this.inner.style.transform = `translateY(${-(1 - q) * this.off * this.step}px)`;
-    $('#calendar').style.setProperty('--p', Math.min(1, Math.max(0, p)));
+  set(y) {
+    this.y = y;
+    const [, mid, max] = this.stops, q = y < 0 ? y * .12 : y > max ? max + (y - max) * .12 : y, at = Math.min(max, Math.max(0, y)); // 拉過頭時有阻力
+    const i = at < mid ? 0 : 1, t = (at - this.stops[i]) / (this.stops[i + 1] - this.stops[i]);
+    this.box.style.height = `${this.step - 8 + q}px`;
+    this.inner.style.transform = `translateY(${-(this.tops[i] + (this.tops[i + 1] - this.tops[i]) * t) * this.step}px)`;
+    $('#calendar').style.setProperty('--p', Math.max(0, (at - mid) / (max - mid))); // 箭頭只在展開成整個月時轉向
   },
-  /** v：每毫秒的 p 變化量 */
-  settle(open, v = 0) {
+  /** 放手時該停在哪一段：甩一下就往那個方向走一段，否則停在最近的。v 的單位是 px/ms */
+  near(v) {
+    const s = this.stops;
+    if (v > .25) return this.y < s[1] ? 1 : 2;
+    if (v < -.25) return this.y > s[1] ? 1 : 0;
+    return s.reduce((best, x, i) => Math.abs(x - this.y) < Math.abs(s[best] - this.y) ? i : best, 0);
+  },
+  settle(n, v = 0) {
     cancelAnimationFrame(this.raf);
-    if (expanded !== open) { expanded = open; if (pinned) keepCalendar(); }
-    const to = open ? 1 : 0;
+    if (calSize !== n) { calSize = n; if (pinned) keepCalendar(); }
+    const to = this.stops[n];
     if (calm.matches) return this.set(to);
-    let x = this.p - to, last = performance.now();
+    let x = this.y - to, last = performance.now();
     v *= 1000;
     const tick = now => {
       for (let dt = Math.min(.05, (now - last) / 1000); dt > 0; dt -= .004) { const h = Math.min(dt, .004); v += (-320 * x - 33 * v) * h; x += v * h; }
       last = now;
-      if (Math.abs(x) < .001 && Math.abs(v) < .01) return this.set(to);
+      if (Math.abs(x) < .2 && Math.abs(v) < 2) return this.set(to);
       this.set(to + x);
       this.raf = requestAnimationFrame(tick);
     };
     this.raf = requestAnimationFrame(tick);
   },
-  toggle() { this.settle(!expanded); },
+  /** 點一下：一週 → 兩週 → 整個月 → 一週 */
+  toggle() { this.settle((calSize + 1) % 3); },
 };
 {
-  let mode, p0;
+  let mode, y0;
   const pull = {
-    move(dx, dy) { cal.set(p0 + dy / cal.range); },
-    end(dx, dy, vx, vy) { cal.settle(Math.abs(vy) > .25 ? vy > 0 : cal.p > .5, vy / cal.range); },
+    move(dx, dy) { cal.set(y0 + dy); },
+    end(dx, dy, vx, vy) { cal.settle(cal.near(vy), vy); },
   };
-  const grab = () => { cancelAnimationFrame(cal.raf); p0 = cal.p; return true; };
+  const grab = () => { cancelAnimationFrame(cal.raf); y0 = cal.y; return true; };
   // 在月曆上：上下拖曳展開或收合，左右滑換月份
   gesture($('#calendar'), {
     begin(dx, dy) { mode = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'; return grab(); },
@@ -710,16 +721,17 @@ const cal = {
       anim(cal.box, from, 300);
     },
   });
-  // 在日記列表上：到頂後往下拉會展開月曆；往上捲會先收起月曆（固定時不會）
+  // 在日記列表上：到頂後往下拉會展開月曆；往上捲會先收回一週（固定時不會）
   gesture($('#cards'), {
     begin(dx, dy) {
       if (Math.abs(dx) > Math.abs(dy) || pinned) return false;
-      return (dy > 0 ? !expanded && $('#cards').scrollTop <= 0 : expanded) && grab();
+      return (dy > 0 ? calSize < 2 && $('#cards').scrollTop <= 0 : calSize > 0) && grab();
     },
-    ...pull,
+    move: pull.move,
+    end(dx, dy, vx, vy) { if (dy < 0 && vy < .25) cal.settle(dy < -24 || vy < -.25 ? 0 : cal.near(vy), vy); else pull.end(dx, dy, vx, vy); },
   });
 }
-addEventListener('resize', () => { if (tab === 'log' && cal.box) cal.measure(cal.rows, cal.off); });
+addEventListener('resize', () => { if (tab === 'log' && cal.box) cal.measure(cal.rows, cal.row); });
 const dateMark = k => { const d = S.dateOf(k); return h('span.d', {}, h('b', {}, String(d.getDate())), `週${WEEK[d.getDay()]}`); };
 
 /* 一天從凌晨 4 點開始，所以「凌晨」排在最後 */
