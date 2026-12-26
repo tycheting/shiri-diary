@@ -218,7 +218,7 @@ img.late { animation: fade .25s; }
 .solo .body { margin: 0; }
 .around { cursor: pointer; transition: opacity .18s; }
 .around:active { opacity: .6; }
-.card .solo > .songs { margin: 10px 0 0; min-width: 130px; } /* 接在文字下面、照片旁邊；放不下才會到照片下方 */
+.card .solo > .songs { margin: 10px 0 0; min-width: 150px; } .card .solo > .songs.wide { min-width: 240px; } /* 接在文字下面、照片旁邊；放不下才會到照片下方 */
 .card .solo > .urls { clear: both; margin-left: 0; }
 .open + .part { margin-top: 6px; } /* 標題到內文，要比段落之間近；左邊有時間時多留一點，避免貼到星期 */
 .open + .part.cont { margin-top: 2px; }
@@ -356,6 +356,7 @@ button:active { scale: .96; }
 .song.mine { width: 236px; background: var(--surface); box-shadow: var(--shadow); border-radius: 18px; padding: 8px 14px 8px 8px; }
 .song.mine .disc { width: 52px; height: 52px; border-radius: 11px; }
 .card .songs { margin: 11px 0 0 58px; display: grid; gap: 8px; }
+.card:not(.music) .vinyl, .inner .vinyl { --cv: 60px; } .card .solo > .songs .vinyl { --cv: 52px; }
 .inner .songs { margin-top: 18px; display: grid; gap: 10px; }
 .card.music header { align-items: flex-start; }
 .card.music .d { padding-top: 5px; }
@@ -379,6 +380,7 @@ a.meta:active { opacity: .6; }
 /* 聊天和歌曲的文字也跟著字體、粗細、大小設定 */
 .bubble { font: var(--d-body) calc(13.5px * var(--k))/1.6 var(--d-font); }
 .holdable .meta b { font: var(--d-title) calc(13.5px * var(--k))/1.5 var(--d-font); }
+.holdable.vinyl .meta b { line-height: 1.3; }
 .holdable .meta small { font: var(--d-body) calc(11.5px * var(--k))/1.5 var(--d-font); }
 /* 長按：關掉 iOS 內建的選字與連結預覽，按住時微微縮小 */
 .holdable, .holdable * { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
@@ -578,15 +580,17 @@ html:not(.locked) #lock[open]:not(.closing) { animation: rise .36s var(--ios); }
 .slip b { font-size: calc(var(--bk) * var(--sfz) * var(--ss) * .92); font-weight: var(--sfb); line-height: 1.3; }
 .slip small { font-size: calc(10.5px * var(--sfz) * var(--ss)); line-height: 1.45; }
 /* 黑膠：照 Threads 的樣子，封面右邊露出一截唱片。點封面播放 */
-.slip .vinyl { gap: 5px; padding: 4px 0; }
-.slip .vinyl .meta b { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.25; }
-.slip .sleeve { width: 94px; height: 68px; border-radius: 7px; overflow: visible; } .sleeve:active > img { scale: .97; }
-.sleeve > img { transition: scale .18s var(--ease); position: relative; width: 68px; height: 68px; border-radius: 7px; box-shadow: 0 1px 4px light-dark(#00000026, #0008), 0 0 0 .5px light-dark(#0000001a, #ffffff24); }
-.record { position: absolute; left: 18px; top: 2px; width: 64px; height: 64px; transition: translate .55s var(--ios); }
+.vinyl { --cv: 68px; gap: 5px; }
+.slip .vinyl { padding: 4px 0; }
+/* 歌名盡量完整顯示，太長才用刪節號 */
+.slip .meta b, .vinyl .meta b { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-height: 1.25; overflow-wrap: anywhere; text-wrap: balance; }
+.vinyl .sleeve { width: calc(var(--cv) * 1.38); height: var(--cv); border-radius: 7px; overflow: visible; } .sleeve:active > img { scale: .97; }
+.sleeve > img { transition: scale .18s var(--ease); position: relative; width: var(--cv); height: var(--cv); border-radius: 7px; box-shadow: 0 1px 4px light-dark(#00000026, #0008), 0 0 0 .5px light-dark(#0000001a, #ffffff24); }
+.record { position: absolute; left: calc(var(--cv) * .26); top: calc(var(--cv) * .03); width: calc(var(--cv) * .94); height: calc(var(--cv) * .94); transition: translate .55s var(--ios); }
 .record i { position: absolute; inset: 0; border-radius: 50%; box-shadow: inset 0 0 0 .7px #ffffff2b, 0 1px 3px #0003;
   background: conic-gradient(from 60deg, #fff0 0 6%, #ffffff3d 13%, #fff0 20% 56%, #fff0 56%, #ffffff30 63%, #fff0 70%), repeating-radial-gradient(circle, #161616 0 1.1px, #232323 1.1px 2.2px); animation: spin 2.4s linear infinite paused; }
 @keyframes spin { to { rotate: 360deg; } }
-.sleeve.on .record { translate: 12px 0; } .sleeve.on .record i { animation-play-state: running; }
+.sleeve.on .record { translate: calc(var(--cv) * .18) 0; } .sleeve.on .record i { animation-play-state: running; }
 @media (prefers-reduced-motion: reduce) { .record i { animation: none; } }
 .slip .link { border-radius: 4px; rotate: .5deg; background-color: light-dark(#fff, #35312b); }
 .slip .link.tone { background: var(--c); }

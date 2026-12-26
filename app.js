@@ -260,14 +260,15 @@ function songCard(song, { onpick, cls = '' } = {}) {
     h(onpick || !song.url ? 'button.meta' : 'a.meta', onpick ? { onclick: onpick, 'aria-label': `選 ${song.name}，${song.artist}` } : song.url ? { href: song.url, target: '_blank', rel: 'noopener', draggable: false, onclick: stopSong } : {},
       h('b', {}, song.name), h('small', {}, song.artist)));
 }
-/** 日記本裡的黑膠樣式：封面後面露出一截唱片。點封面播放，唱片滑出來轉；再點一次停。 */
+/** 黑膠樣式，日記本和記錄裡的日記都用：封面後面露出一截唱片。點封面播放，唱片滑出來轉；再點一次停。 */
 function vinylCard(song) {
   const on = playing === song.id;
   return h('div.song.vinyl', {},
     h('button.disc.sleeve' + (on ? '.on' : ''), { 'data-song': song.id, 'data-name': song.name, 'aria-label': `${on ? '暫停' : '試聽'} ${song.name}`, onclick: () => toggleSong(song) }, h('i.record', {}, h('i')), songArt(song)),
     h(song.url ? 'a.meta' : 'div.meta', song.url ? { href: song.url, target: '_blank', rel: 'noopener', draggable: false, onclick: stopSong } : {}, h('b', {}, song.name), h('small', {}, song.artist)));
 }
-const songOf = m => hold(songCard(m.song), () => msgMenu(m)); // 記錄與日記頁：長按跳選單
+const songOf = m => hold(songCard(m.song), () => msgMenu(m)); // 記錄的「音樂」：長按跳選單
+const recordOf = m => hold(vinylCard(m.song), () => msgMenu(m)); // 日記裡的歌
 
 /* ---------- 連結卡片 ---------- */
 const hostOf = url => new URL(url).hostname.replace(/^www\./, '');
@@ -814,7 +815,8 @@ function card(e) {
   const body = all.map(({ id, label, text, photos, songs, links }) => h('div.part' + (photos.length === 1 && text ? '.solo' : '') + (flush && photos.length ? '.flush' : '') + (text ? '' : '.bare') + (label ? '' : '.cont'), { id },
     photos.length === 1 && text ? [label && h('span.when', {}, label), solo(photos[0]), h('div.around', { role: 'button', tabindex: '0', onclick: () => openDay(e.day), onkeydown: ev => { if (ev.key === 'Enter') openDay(e.day); } }, h('p.body', {}, ...mark.words(text)))]
       : [(label || text) && open(label && h('span.when', {}, label), text && h('p.body', {}, ...mark.words(text))), photos.length > 0 && album(photos)],
-    songs.length > 0 && h('div.songs', {}, songs.map(songOf)),
+    // 歌名太長就不擠在照片旁邊，整排移到照片下面
+    songs.length > 0 && h('div.songs' + (songs.some(m => [...m.song.name].reduce((n, c) => n + (c > '\u2e80' ? 1 : .55), 0) > 11) ? '.wide' : ''), {}, songs.map(recordOf)),
     links.length > 0 && h('div.urls', {}, linksIn(links))));
   const title = tidy(e.title) || quote;
   const sum = [e.list.length && `${e.list.length} 則`, e.photos.length && `${e.photos.length} 張照片`, e.songs.length && `${e.songs.length} 首歌`, e.links.length && `${e.links.length} 個連結`].filter(Boolean).join(' · ');
@@ -825,7 +827,7 @@ function card(e) {
     ...body);
 }
 const linksIn = list => list.flatMap(m => (m.links || []).map(l => hold(linkCard(l), () => msgMenu(m))));
-const songList = e => e.songs.length > 0 && h('div.songs', {}, e.list.filter(m => m.song).map(m => songOf(m)));
+const songList = e => e.songs.length > 0 && h('div.songs', {}, e.list.filter(m => m.song).map(recordOf));
 /** 一首歌和當時配的文字。 */
 const tune = m => h('div.tune', {}, songOf(m), m.text && hold(h('button.open', { onclick: () => openDay(m.day) }, h('p.body', {}, m.text.replace(/\n{2,}/g, '\n').trim())), () => msgMenu(m)));
 function musicCard(e) {
@@ -1207,8 +1209,13 @@ function makeLeaf(day) {
       let low = y;
       for (const [key, make, link] of slips) {
         const box = slip(key, make);
-        // 歌曲可以縮窄（歌名用刪節號），才能跟文字一起待在照片旁邊
-        const full = natural(box, link, W), hgt = box.offsetHeight, least = link ? full : Math.min(full, vinyl ? 150 : 138);
+        // 歌曲可以縮窄，跟文字一起待在照片旁邊；但歌名要能在兩三行內寫完，放不下就移到照片下面
+        const full = natural(box, link, W); let hgt = box.offsetHeight, least = full;
+        if (!link) {
+          const [b, small] = box.querySelector('.meta').children, one = x => { x.style.whiteSpace = 'nowrap'; const g = document.createRange(); g.selectNodeContents(x); const v = g.getBoundingClientRect().width; x.style.whiteSpace = ''; return v; };
+          least = Math.min(full, Math.max(vinyl ? 150 : 138, full - box.querySelector('.meta').offsetWidth + Math.max(one(b) / 3 + parseFloat(getComputedStyle(b).fontSize) * 1.5, Math.min(one(small), 110))));
+          box.style.maxWidth = `${least}px`; hgt = Math.max(hgt, box.offsetHeight);
+        }
         let gap, top = songsAt !== null && !link ? songsAt : low + 8;
         for (let g = 0; g < 200; g++) { const all = [top, top + hgt / 2, top + hgt - lh + 4].map(room); gap = { x: Math.max(...all.map(q => q.x)), end: Math.min(...all.map(q => q.x + q.w)) }; if (gap.end - gap.x >= least - 1) break; top += lh / 2; }
         const w = Math.min(full, gap.end - gap.x);
