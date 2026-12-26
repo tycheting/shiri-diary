@@ -1213,7 +1213,7 @@ function makeLeaf(day) {
         const full = natural(box, link, W); let hgt = box.offsetHeight, least = full;
         if (!link) {
           const [b, small] = box.querySelector('.meta').children, one = x => { x.style.whiteSpace = 'nowrap'; const g = document.createRange(); g.selectNodeContents(x); const v = g.getBoundingClientRect().width; x.style.whiteSpace = ''; return v; };
-          least = Math.min(full, Math.max(vinyl ? 162 : 138, full - box.querySelector('.meta').offsetWidth + Math.max(one(b) / 3 + parseFloat(getComputedStyle(b).fontSize) * 1.5, Math.min(one(small), 110))));
+          least = Math.min(full, Math.max(vinyl ? 150 : 138, full - box.querySelector('.meta').offsetWidth + Math.max(one(b) / 3 + parseFloat(getComputedStyle(b).fontSize) * 1.5, Math.min(one(small), 110))));
           box.style.maxWidth = `${least}px`; hgt = Math.max(hgt, box.offsetHeight);
         }
         let gap, top = songsAt !== null && !link ? songsAt : low + 8;
