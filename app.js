@@ -198,10 +198,26 @@ function show(next) {
     $('#view-' + t).hidden = t !== tab;
     $('#tab-' + t).setAttribute('aria-selected', t === tab);
   }
-  tab === 'chat' ? renderChat(true) : renderLog('auto');
+  if (tab === 'chat') { back = null; renderChat(true); }
+  else if (back && back.size === S.msgs.size) { renderLog(); $('#cards').scrollTop = back.top; } // 剛從記錄跳過來，回去時停在原本的地方
+  else renderLog('auto');
   if (from !== tab) anim($('#view-' + tab), { opacity: 0, transform: `translateX(${tab === 'log' ? 18 : -18}px)` });
 }
 $('#tab-chat').onclick = () => show('chat');
+/** 從記錄跳到聊天裡的那一則：停在畫面中間，底色閃一下。 */
+let back = null;
+const away = () => tab === 'log' || $('#day').open || $('#book').open; // 現在看的不是聊天
+function jump(m) {
+  if (!m || !S.msgs.has(m.id)) return;
+  const from = tab === 'log' && { top: $('#cards').scrollTop, size: S.msgs.size };
+  for (const id of ['#viewer', '#day', '#book']) if ($(id).open) $(id).close();
+  const all = S.sorted(), feed = $('#feed');
+  limit = Math.max(limit, all.length - all.findIndex(x => x.id === m.id) + 30); // 很久以前的也要先載入
+  show('chat'); back = from || null;
+  const el = feed.querySelector(`[data-id="${CSS.escape(m.id)}"]`), box = feed.getBoundingClientRect(), r = el.getBoundingClientRect();
+  feed.scrollTop += r.top - box.top - Math.max(60, (box.height - r.height) / 2);
+  el.classList.add('here'); setTimeout(() => el.classList.remove('here'), 1900);
+}
 $('#tab-log').onclick = () => show('log');
 function refresh() {
   tab === 'chat' ? renderChat() : renderLog();
@@ -404,6 +420,7 @@ function msgMenu(m) {
     m.text && option('設為當天摘句', () => S.saveDay(m.day, { quote: m.text }).then(() => { refresh(); toast('已設為摘句'); }).catch(fail)),
     m.text && option('複製文字', () => navigator.clipboard.writeText(m.text).then(() => toast('已複製'), fail)),
     m.links?.length > 0 && option('複製連結', () => navigator.clipboard.writeText(m.links.map(l => l.url).join('\n')).then(() => toast('已複製連結'), fail)),
+    away() && option('跳到聊天的這則', () => jump(m)),
     option('看這天的日記', () => openDay(m.day)),
     m.song && (m.text || m.photos.length > 0 || m.links?.length > 0) && option('移除歌曲', () => { const { song, ...rest } = m; S.saveMsg(rest).then(() => { endEdit(m); refresh(); toast('已移除歌曲', '復原', () => S.saveMsg(m).then(refresh, fail)); }).catch(fail); }, '.danger'),
     option('刪除', () => removeMsg(m), '.danger'));
@@ -796,8 +813,9 @@ function pieces(e) {
 }
 function card(e) {
   const quote = tidy(e.quote), mark = marker(quote);
-  // 文字和照片分成不同按鈕：點文字開日記，點照片看大圖，照片列才能順順地橫滑
+  // 標題開這天的日記，文字跳到聊天的那一則，照片看大圖，照片列才能順順地橫滑
   const open = (...kids) => h('button.open', { onclick: () => openDay(e.day) }, ...kids);
+  const go = from => { const m = from.find(x => x.text) || from[0]; m ? jump(m) : openDay(e.day); }; // 自己改寫過內文的日子對不到訊息，就開日記
   const photo = p => h('button', { 'aria-label': '看照片', onclick: () => view(p, photosOf(e)) }, pic(p));
   const all = pieces(e), flush = all.filter(x => x.photos.length).length === 1 && all.filter(x => x.text).length < 2 && !all.some(x => x.label); // 整天只有一組照片配一段文字才靠最左邊，否則對齊文字
   /** 兩張並排同高；三張左邊一大、右邊兩小；四張以上單排橫滑。都照原比例，不裁切。 */
@@ -812,9 +830,9 @@ function card(e) {
     return h('div.trio', { style: `max-width:${(a + b + g).toFixed(1)}px;grid-template-columns:${a.toFixed(1)}fr ${b.toFixed(1)}fr` }, x, h('div', {}, y, z));
   };
   const solo = p => { const b = photo(p), q = S.ratio(p); b.style.aspectRatio = q; b.style.width = `min(${q > 1.15 ? 50 : 42}%, ${Math.round(230 * q)}px)`; return b; };
-  const body = all.map(({ id, label, text, photos, songs, links }) => h('div.part' + (photos.length === 1 && text ? '.solo' : '') + (flush && photos.length ? '.flush' : '') + (text ? '' : '.bare') + (label ? '' : '.cont'), { id },
-    photos.length === 1 && text ? [label && h('span.when', {}, label), solo(photos[0]), h('div.around', { role: 'button', tabindex: '0', onclick: () => openDay(e.day), onkeydown: ev => { if (ev.key === 'Enter') openDay(e.day); } }, h('p.body', {}, ...mark.words(text)))]
-      : [(label || text) && open(label && h('span.when', {}, label), text && h('p.body', {}, ...mark.words(text))), photos.length > 0 && album(photos)],
+  const body = all.map(({ id, label, text, photos, songs, links, from }) => h('div.part' + (photos.length === 1 && text ? '.solo' : '') + (flush && photos.length ? '.flush' : '') + (text ? '' : '.bare') + (label ? '' : '.cont'), { id },
+    photos.length === 1 && text ? [label && h('span.when', {}, label), solo(photos[0]), h('div.around', { role: 'button', tabindex: '0', onclick: () => go(from), onkeydown: ev => { if (ev.key === 'Enter') go(from); } }, h('p.body', {}, ...mark.words(text)))]
+      : [(label || text) && h('button.open', { onclick: () => go(from) }, label && h('span.when', {}, label), text && h('p.body', {}, ...mark.words(text))), photos.length > 0 && album(photos)],
     // 歌名太長就不擠在照片旁邊，整排移到照片下面
     songs.length > 0 && h('div.songs' + (songs.some(m => [...m.song.name].reduce((n, c) => n + (c > '\u2e80' ? 1 : .55), 0) > 11) ? '.wide' : ''), {}, songs.map(recordOf)),
     links.length > 0 && h('div.urls', {}, linksIn(links))));
@@ -829,7 +847,7 @@ function card(e) {
 const linksIn = list => list.flatMap(m => (m.links || []).map(l => hold(linkCard(l), () => msgMenu(m))));
 const songList = e => e.songs.length > 0 && h('div.songs', {}, e.list.filter(m => m.song).map(recordOf));
 /** 一首歌和當時配的文字。 */
-const tune = m => h('div.tune', {}, songOf(m), m.text && hold(h('button.open', { onclick: () => openDay(m.day) }, h('p.body', {}, m.text.replace(/\n{2,}/g, '\n').trim())), () => msgMenu(m)));
+const tune = m => h('div.tune', {}, songOf(m), m.text && hold(h('button.open', { onclick: () => jump(m) }, h('p.body', {}, m.text.replace(/\n{2,}/g, '\n').trim())), () => msgMenu(m)));
 function musicCard(e) {
   const [first, ...rest] = e.list.filter(m => m.song);
   return h('div.card.music', { id: 'c' + e.day }, h('header', {}, dateMark(e.day), tune(first)),
@@ -1655,7 +1673,7 @@ function view(id, list = viewList) {
   const e = S.entryOf(m.day), dlg = $('#viewer'), hid = e.hidden.has(id);
   const act = (label, patch) => h('button.pill', { onclick: () => S.saveDay(m.day, patch).then(() => { dismiss(dlg); refresh(); }).catch(fail) }, label);
   dlg.replaceChildren(
-    h('div.bar', {}, iconBtn('x', '關閉', () => dismiss(dlg)), list.length > 1 && h('span', {}, `${at + 1} / ${list.length}`), h('i')),
+    h('div.bar', {}, iconBtn('x', '關閉', () => dismiss(dlg)), list.length > 1 && h('span', {}, `${at + 1} / ${list.length}`), away() ? h('button.pill', { onclick: () => jump(m) }, '看聊天') : h('i')),
     pic(id, 'full', `${dayLabel(m.day)}的照片`),
     h('div.links', {},
       !hid && id !== e.cover && act('設為封面', { cover: id }),

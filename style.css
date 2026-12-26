@@ -74,6 +74,9 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .msg { display: flex; justify-content: flex-end; align-items: flex-end; gap: 7px; margin-top: 10px; }
 .msg time { font-size: 11px; line-height: 16px; color: var(--faint); font-variant-numeric: tabular-nums; flex: none; padding-bottom: 2px; }
 .msg .stack { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 291px; min-width: 0; }
+.msg.here { position: relative; isolation: isolate; }
+.msg.here::before { content: ""; position: absolute; z-index: -1; inset: -7px -10px; border-radius: 18px; background: var(--tint); animation: here 1.9s ease-out both; }
+@keyframes here { 0%, 55% { opacity: 1; } to { opacity: 0; } }
 .bubble { background: var(--surface); box-shadow: var(--shadow); padding: 11px 17px; border-radius: 18px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bubble:active { background: var(--sunk); }
 /* 照片列：每張照片的寬度依長寬比分配，同一列等高、完整顯示。放不下時等比縮小 */
