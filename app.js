@@ -966,7 +966,14 @@ function grain() {
 }
 setTimeout(grain, 1500); // 先做好，第一次打開日記本才不會頓一下
 /** 背景把選用的手寫字體存完整，沒網路時才不會缺字。 */
-const keepHand = () => { const f = prefs.get('hand'); if ('abc'.includes(f)) return fetchFont(p => { const i = $('#handinfo'); if (i) i.textContent = `下載中 ${Math.round(p * 100)}%`; }, 'hand.css', `hand-${f}-`, 'shiri-hand-' + f).then(() => { const i = $('#handinfo'); if (i) i.textContent = ''; }, () => {}); };
+const keepHand = () => {
+  const say = t => { const i = $('#handinfo'); if (i) i.textContent = t; };
+  const get = async f => {
+    if ('abc'.includes(f)) await fetchFont(p => say(`下載中 ${Math.round(p * 100)}%`), 'hand.css', `hand-${f}-`, 'shiri-hand-' + f);
+    else if (f === 'serif') await fetchFont(p => say(`下載宋體 ${Math.round(p * 100)}%`));
+  };
+  return get(prefs.get('hand')).then(() => get(prefs.get('slipfont'))).then(() => say(''), () => {});
+};
 
 function renderBook(fresh = false) {
   endTurn(); release(false);
@@ -1217,6 +1224,9 @@ function makeLeaf(day) {
   const leaf = Object.assign(el, { scroll, day, deco, lay, field, items, W, list });
   // 手寫字體是用到才下載，到齊後字寬會變，要重排一次
   loadHand().then(() => document.fonts.load(`${cs.fontWeight} ${fs}px ${cs.fontFamily}`, runs.flat().map(x => x[0]).join('') || '日')).then(f => { if (f.length && el.isConnected) { widths = new Map(); lay(); } }, () => {});
+  // 歌曲和連結可以用別的字體，到齊後寬度也會變
+  const slipText = [...field.querySelectorAll('.slip')].map(x => x.textContent).join('');
+  if (slipText) loadHand().then(() => { const c = getComputedStyle(field.querySelector('.slip b') || field); return document.fonts.load(`${c.fontWeight} ${c.fontSize} ${c.fontFamily}`, slipText); }).then(f => { if (f.length && el.isConnected && !grab) lay(); }, () => {});
   return leaf;
 }
 
@@ -1566,6 +1576,13 @@ $('#book').addEventListener('close', () => {
 let bookWide = 0;
 addEventListener('resize', () => { if ($('#book').open && bookWide !== innerWidth) renderBook(); bookWide = innerWidth; });
 
+/** 選項比較多時用的：文字加箭頭，點下去是系統的選單。 */
+function choose(label, key, options, onpick = () => {}) {
+  const text = h('span', {}), say = () => { text.textContent = (options.find(o => o[0] === prefs.get(key)) || options[0])[1]; };
+  const pick = h('select', { 'aria-label': label, onchange: e => { prefs.set(key, e.target.value); say(); onpick(e.target.value); } }, ...options.map(([v, name]) => h('option', { value: v }, name)));
+  pick.value = prefs.get(key); say();
+  return h('span.choose', {}, text, icon('down'), pick);
+}
 /** 裝飾面板：字、照片、紙張三頁，邊調邊看得到日記本。 */
 let decoTab = 'type';
 function decorate() {
@@ -1582,7 +1599,10 @@ function decorate() {
       ...block('標題大小', sizes('標題大小', 'tsize')), ...block('標題粗細', weights('標題粗細', 'tweight')),
       ...block('內文大小', sizes('內文大小', 'bsize')), ...block('內文粗細', weights('內文粗細', 'bweight')),
       h('div.group', {}, row('行距', segment('行距', 'lead', [['tight', '緊密'], ['normal', '適中'], ['loose', '寬鬆']], again)),
-        row('摘句', segment('摘句樣式', 'mark', [['line', h('span.eg-line', {}, '底線')], ['marker', h('span.eg-mark', {}, '螢光筆')]])))],
+        row('摘句', segment('摘句樣式', 'mark', [['line', h('span.eg-line', {}, '底線')], ['marker', h('span.eg-mark', {}, '螢光筆')]]))),
+      h('h3', {}, '歌曲和連結'),
+      h('div.group', {}, row('字體', choose('歌曲和連結的字體', 'slipfont', [['hand', '同內文'], ['b', '落雁'], ['c', '清松'], ['a', '芫荽'], ['sans', '黑體'], ['serif', '宋體'], ...localStorage.getItem(OWN) ? [['own', '自訂']] : []], v => { if (v === 'own') loadOwn(); again(); keepHand(); })),
+        row('大小', segment('歌曲和連結的字的大小', 'slipsize', [['s', '小'], ['m', '標準'], ['l', '大']], again)))],
     photo: () => {
       sayTape();
       const day = book.leaf?.day, d = book.leaf?.deco, moved = !!d && (Object.keys(d.photos).length + Object.keys(d.slips).length + d.off.length > 0);
@@ -1981,7 +2001,7 @@ try {
   input.value = localStorage.getItem(DRAFT) || '';
   show('chat'); takeLinks(); syncComposer(); fillLinks();
   if (prefs.get('font') === 'serif') fetchFont().catch(() => {});
-  if (prefs.get('font') === 'own' || prefs.get('hand') === 'own') loadOwn();
+  if ([prefs.get('font'), prefs.get('hand'), prefs.get('slipfont')].includes('own')) loadOwn();
 } catch (e) {
   console.error(e);
   $('#feed').replaceChildren(h('div.hello', {}, h('h1', {}, '打不開日記'), h('p', {}, '瀏覽器不允許儲存資料。如果正在使用私密瀏覽，請改用一般視窗。')));
