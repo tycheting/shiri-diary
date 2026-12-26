@@ -260,6 +260,14 @@ function songCard(song, { onpick, cls = '' } = {}) {
     h(onpick || !song.url ? 'button.meta' : 'a.meta', onpick ? { onclick: onpick, 'aria-label': `選 ${song.name}，${song.artist}` } : song.url ? { href: song.url, target: '_blank', rel: 'noopener', draggable: false, onclick: stopSong } : {},
       h('b', {}, song.name), h('small', {}, song.artist)));
 }
+/** 日記本裡的黑膠樣式：封面後面露出一截唱片，播放時滑出來轉。 */
+function vinylCard(song) {
+  const on = playing === song.id;
+  return h('div.song.vinyl', {},
+    h('div.sleeve', { onclick: () => toggleSong(song) }, h('i.record', {}, h('i')), songArt(song)),
+    h(song.url ? 'a.meta' : 'div.meta', song.url ? { href: song.url, target: '_blank', rel: 'noopener', draggable: false, onclick: stopSong } : {}, h('b', {}, song.name), h('small', {}, song.artist)),
+    h('button.disc' + (on ? '.on' : ''), { 'data-song': song.id, 'data-name': song.name, 'aria-label': `${on ? '暫停' : '試聽'} ${song.name}`, onclick: () => toggleSong(song) }, h('span', {}, icon(on ? 'pause' : 'play'))));
+}
 const songOf = m => hold(songCard(m.song), () => msgMenu(m)); // 記錄與日記頁：長按跳選單
 
 /* ---------- 連結卡片 ---------- */
@@ -1015,8 +1023,9 @@ function makeLeaf(day) {
   const e = S.entryOf(day), d = S.dateOf(day), quote = tidy(e.quote), title = tidy(e.title), mark = marker(quote), list = pieces(e), after = prefs.get('place') === 'after';
   const silent = x => bare(x) || after && !x.text && !slipsOf(x).some(([k]) => showing(k)); // 照片放在文後時，只有照片的那一則不用寫時段
   const deco = { photos: { ...e.deco.photos }, slips: { ...e.deco.slips }, off: [...e.deco.off || []], stickers: (e.deco.stickers || []).map(x => ({ ...x })) };
+  const vinyl = prefs.get('songlook') === 'vinyl';
   /** 歌曲和連結：[代號, 建立元素, 是不是連結]。 */
-  const slipsOf = x => [...x.songs.map(m => [m.id + 's', () => songCard(m.song), false]), ...x.links.flatMap(m => m.links.map((l, i) => [m.id + 'l' + i, () => linkCard(l), true]))];
+  const slipsOf = x => [...x.songs.map(m => [m.id + 's', () => (vinyl ? vinylCard : songCard)(m.song), false]), ...x.links.flatMap(m => m.links.map((l, i) => [m.id + 'l' + i, () => linkCard(l), true]))];
   const showing = k => !deco.off.includes(k), bare = x => !x.text && !x.photos.some(showing) && !slipsOf(x).some(([k]) => showing(k)); // 全部拿掉了
   const paper = h('div.paper'), scroll = h('div.turnable', {}, paper), el = h('div.leaf', {}, scroll, h('i.shade'));
   $('#book .stage').append(el);
@@ -1062,7 +1071,7 @@ function makeLeaf(day) {
 
   const slip = (k, make) => item(k, () => h('div.slip', { 'data-k': k }, make()));
   /** 沒有放大縮小、也沒有被擠窄時的寬度。 */
-  const natural = (box, link, most) => { Object.assign(box.style, { width: link ? `${most}px` : '', maxWidth: `${most}px`, scale: '', rotate: '' }); return box.offsetWidth; };
+  const natural = (box, link, most) => { Object.assign(box.style, { width: link ? `${most}px` : '', maxWidth: `${most}px`, scale: '', rotate: '' }); box.firstChild.classList.remove('tight'); return box.offsetWidth; };
 
   function lay() {
     for (const [k, x] of items) if (deco.off.includes(k)) { x.remove(); items.delete(k); }
@@ -1176,7 +1185,7 @@ function makeLeaf(day) {
       let beside = null;
       if (free.length === 1 && ratio <= 1.15 && x.text) {
         // 直的照片放在文字旁邊。照片大小配合文字長短，高度差不多才不會空一大塊
-        const extra = songs * 3;
+        const extra = songs * (vinyl ? 4 : 3);
         for (const share of [.54, .5, .46, .42, .38]) {
           const w = Math.min(W * share, 320 * ratio), hgt = w / ratio;
           solid.push(side ? { x: 0, y, w: w + 14, h: hgt + 12 } : { x: W - w - 14, y, w: w + 14, h: hgt + 12 });
@@ -1200,10 +1209,11 @@ function makeLeaf(day) {
       for (const [key, make, link] of slips) {
         const box = slip(key, make);
         // 歌曲可以縮窄（歌名用刪節號），才能跟文字一起待在照片旁邊
-        const full = natural(box, link, W), hgt = box.offsetHeight, least = link ? full : Math.min(full, 138);
+        const full = natural(box, link, W), hgt = box.offsetHeight, least = link ? full : Math.min(full, vinyl ? 160 : 138);
         let gap, top = songsAt !== null && !link ? songsAt : low + 8;
         for (let g = 0; g < 200; g++) { const all = [top, top + hgt / 2, top + hgt - lh + 4].map(room); gap = { x: Math.max(...all.map(q => q.x)), end: Math.min(...all.map(q => q.x + q.w)) }; if (gap.end - gap.x >= least - 1) break; top += lh / 2; }
         const w = Math.min(full, gap.end - gap.x);
+        if (vinyl && !link && w < full && w < 230) box.firstChild.classList.add('tight'); // 太窄時播放鍵移到封面上，歌名才有位置
         Object.assign(box.style, { left: `${gap.x}px`, top: `${top}px`, maxWidth: `${w}px` });
         box.at = { x: Math.min(gap.x + full / 2, W - full / 2) / W, y: (top + hgt / 2) / W, w: full / W, r: 0 };
         solid.push({ x: gap.x - 6, y: top - 3, w: w + 12, h: hgt + 6 });
@@ -1601,7 +1611,8 @@ function decorate() {
       h('div.group', {}, row('行距', segment('行距', 'lead', [['tight', '緊密'], ['normal', '適中'], ['loose', '寬鬆']], again)),
         row('摘句', segment('摘句樣式', 'mark', [['line', h('span.eg-line', {}, '底線')], ['marker', h('span.eg-mark', {}, '螢光筆')]]))),
       h('h3', {}, '歌曲和連結'),
-      h('div.group', {}, row('字體', choose('歌曲和連結的字體', 'slipfont', [['hand', '同內文'], ['b', '落雁'], ['c', '清松'], ['a', '芫荽'], ['sans', '黑體'], ['serif', '宋體'], ...localStorage.getItem(OWN) ? [['own', '自訂']] : []], v => { if (v === 'own') loadOwn(); again(); keepHand(); })),
+      h('div.group', {}, row('歌曲樣式', segment('歌曲樣式', 'songlook', [['photo', '小照片'], ['vinyl', '黑膠']], again)),
+        row('字體', choose('歌曲和連結的字體', 'slipfont', [['hand', '同內文'], ['b', '落雁'], ['c', '清松'], ['a', '芫荽'], ['sans', '黑體'], ['serif', '宋體'], ...localStorage.getItem(OWN) ? [['own', '自訂']] : []], v => { if (v === 'own') loadOwn(); again(); keepHand(); })),
         row('大小', segment('歌曲和連結的字的大小', 'slipsize', [['s', '小'], ['m', '標準'], ['l', '大']], again)))],
     photo: () => {
       sayTape();
