@@ -260,11 +260,11 @@ function songCard(song, { onpick, cls = '' } = {}) {
     h(onpick || !song.url ? 'button.meta' : 'a.meta', onpick ? { onclick: onpick, 'aria-label': `選 ${song.name}，${song.artist}` } : song.url ? { href: song.url, target: '_blank', rel: 'noopener', draggable: false, onclick: stopSong } : {},
       h('b', {}, song.name), h('small', {}, song.artist)));
 }
-/** 黑膠樣式，日記本和記錄裡的日記都用：封面後面露出一截唱片。點封面播放，唱片滑出來轉；再點一次停。 */
+/** 黑膠樣式，日記本和記錄裡的日記都用：封面後面露出一截唱片。點封面播放，唱片滑出來轉，圓心是專輯封面；再點一次停。 */
 function vinylCard(song) {
   const on = playing === song.id;
   return h('div.song.vinyl', {},
-    h('button.disc.sleeve' + (on ? '.on' : ''), { 'data-song': song.id, 'data-name': song.name, 'aria-label': `${on ? '暫停' : '試聽'} ${song.name}`, onclick: () => toggleSong(song) }, h('i.record', {}, h('i')), songArt(song)),
+    h('button.disc.sleeve' + (on ? '.on' : ''), { 'data-song': song.id, 'data-name': song.name, 'aria-label': `${on ? '暫停' : '試聽'} ${song.name}`, onclick: () => toggleSong(song) }, h('i.record', {}, h('i', {}, songArt(song))), songArt(song)),
     h(song.url ? 'a.meta' : 'div.meta', song.url ? { href: song.url, target: '_blank', rel: 'noopener', draggable: false, onclick: stopSong } : {}, h('b', {}, song.name), h('small', {}, song.artist)));
 }
 const songOf = m => hold(songCard(m.song), () => msgMenu(m)); // 記錄的「音樂」：長按跳選單
@@ -1213,7 +1213,7 @@ function makeLeaf(day) {
         const full = natural(box, link, W); let hgt = box.offsetHeight, least = full;
         if (!link) {
           const [b, small] = box.querySelector('.meta').children, one = x => { x.style.whiteSpace = 'nowrap'; const g = document.createRange(); g.selectNodeContents(x); const v = g.getBoundingClientRect().width; x.style.whiteSpace = ''; return v; };
-          least = Math.min(full, Math.max(vinyl ? 150 : 138, full - box.querySelector('.meta').offsetWidth + Math.max(one(b) / 3 + parseFloat(getComputedStyle(b).fontSize) * 1.5, Math.min(one(small), 110))));
+          least = Math.min(full, Math.max(vinyl ? 162 : 138, full - box.querySelector('.meta').offsetWidth + Math.max(one(b) / 3 + parseFloat(getComputedStyle(b).fontSize) * 1.5, Math.min(one(small), 110))));
           box.style.maxWidth = `${least}px`; hgt = Math.max(hgt, box.offsetHeight);
         }
         let gap, top = songsAt !== null && !link ? songsAt : low + 8;
