@@ -218,7 +218,7 @@ function paintPlayer() {
     const on = el.dataset.song === playing;
     el.classList.toggle('on', on);
     el.setAttribute('aria-label', `${on ? '暫停' : '試聽'} ${el.dataset.name}`);
-    el.querySelector('use').setAttribute('href', on ? '#i-pause' : '#i-play');
+    el.querySelector('use')?.setAttribute('href', on ? '#i-pause' : '#i-play');
   }
 }
 function stopSong() { playing = null; player.pause(); paintPlayer(); }
@@ -260,13 +260,12 @@ function songCard(song, { onpick, cls = '' } = {}) {
     h(onpick || !song.url ? 'button.meta' : 'a.meta', onpick ? { onclick: onpick, 'aria-label': `選 ${song.name}，${song.artist}` } : song.url ? { href: song.url, target: '_blank', rel: 'noopener', draggable: false, onclick: stopSong } : {},
       h('b', {}, song.name), h('small', {}, song.artist)));
 }
-/** 日記本裡的黑膠樣式：封面後面露出一截唱片，播放時滑出來轉。 */
+/** 日記本裡的黑膠樣式：封面後面露出一截唱片。點封面播放，唱片滑出來轉；再點一次停。 */
 function vinylCard(song) {
   const on = playing === song.id;
   return h('div.song.vinyl', {},
-    h('div.sleeve', { onclick: () => toggleSong(song) }, h('i.record', {}, h('i')), songArt(song)),
-    h(song.url ? 'a.meta' : 'div.meta', song.url ? { href: song.url, target: '_blank', rel: 'noopener', draggable: false, onclick: stopSong } : {}, h('b', {}, song.name), h('small', {}, song.artist)),
-    h('button.disc' + (on ? '.on' : ''), { 'data-song': song.id, 'data-name': song.name, 'aria-label': `${on ? '暫停' : '試聽'} ${song.name}`, onclick: () => toggleSong(song) }, h('span', {}, icon(on ? 'pause' : 'play'))));
+    h('button.disc.sleeve' + (on ? '.on' : ''), { 'data-song': song.id, 'data-name': song.name, 'aria-label': `${on ? '暫停' : '試聽'} ${song.name}`, onclick: () => toggleSong(song) }, h('i.record', {}, h('i')), songArt(song)),
+    h(song.url ? 'a.meta' : 'div.meta', song.url ? { href: song.url, target: '_blank', rel: 'noopener', draggable: false, onclick: stopSong } : {}, h('b', {}, song.name), h('small', {}, song.artist)));
 }
 const songOf = m => hold(songCard(m.song), () => msgMenu(m)); // 記錄與日記頁：長按跳選單
 
@@ -1071,7 +1070,7 @@ function makeLeaf(day) {
 
   const slip = (k, make) => item(k, () => h('div.slip', { 'data-k': k }, make()));
   /** 沒有放大縮小、也沒有被擠窄時的寬度。 */
-  const natural = (box, link, most) => { Object.assign(box.style, { width: link ? `${most}px` : '', maxWidth: `${most}px`, scale: '', rotate: '' }); box.firstChild.classList.remove('tight'); return box.offsetWidth; };
+  const natural = (box, link, most) => { Object.assign(box.style, { width: link ? `${most}px` : '', maxWidth: `${most}px`, scale: '', rotate: '' }); return box.offsetWidth; };
 
   function lay() {
     for (const [k, x] of items) if (deco.off.includes(k)) { x.remove(); items.delete(k); }
@@ -1209,11 +1208,10 @@ function makeLeaf(day) {
       for (const [key, make, link] of slips) {
         const box = slip(key, make);
         // 歌曲可以縮窄（歌名用刪節號），才能跟文字一起待在照片旁邊
-        const full = natural(box, link, W), hgt = box.offsetHeight, least = link ? full : Math.min(full, vinyl ? 160 : 138);
+        const full = natural(box, link, W), hgt = box.offsetHeight, least = link ? full : Math.min(full, vinyl ? 150 : 138);
         let gap, top = songsAt !== null && !link ? songsAt : low + 8;
         for (let g = 0; g < 200; g++) { const all = [top, top + hgt / 2, top + hgt - lh + 4].map(room); gap = { x: Math.max(...all.map(q => q.x)), end: Math.min(...all.map(q => q.x + q.w)) }; if (gap.end - gap.x >= least - 1) break; top += lh / 2; }
         const w = Math.min(full, gap.end - gap.x);
-        if (vinyl && !link && w < full && w < 230) box.firstChild.classList.add('tight'); // 太窄時播放鍵移到封面上，歌名才有位置
         Object.assign(box.style, { left: `${gap.x}px`, top: `${top}px`, maxWidth: `${w}px` });
         box.at = { x: Math.min(gap.x + full / 2, W - full / 2) / W, y: (top + hgt / 2) / W, w: full / W, r: 0 };
         solid.push({ x: gap.x - 6, y: top - 3, w: w + 12, h: hgt + 6 });
