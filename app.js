@@ -1905,11 +1905,13 @@ $('#btn-settings').onclick = async () => {
       h('p.fine', {}, '開著時，貼上的網址會送到 Jina（r.jina.ai）讀取標題，縮圖經由 wsrv.nl 下載。日記的文字和照片不會送出。'),
       h('h2', {}, '資料'),
       h('div.group', {}, row('換日時間', dayNote, h('span.choose', {}, dayText, icon('down'), dayPick)), row('已使用空間', null, used)),
-      h('p.fine', {}, '日記只存在這台裝置裡，不會上傳。刪除主畫面的 app 或清除網站資料，日記會一起消失，請記得備份。')));
+      h('p.fine', {}, '日記只存在這台裝置裡，不會上傳。刪除主畫面的 app 或清除網站資料，日記會一起消失，請記得備份。'),
+      h('p.fine', {}, `拾日　第 ${BUILD} 版`)));
   present(dlg);
   const est = await navigator.storage?.estimate?.().catch(() => null);
   used.textContent = est?.usage ? size(est.usage) : '無法取得';
 };
+const BUILD = 39; // 跟 sw.js 的 VERSION 一起加一，才看得出手機跑的是哪一版
 const size = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
 
 /* ---------- 密碼鎖 ---------- */
